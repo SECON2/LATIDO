@@ -6,6 +6,7 @@ import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from 
 import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
 import { wav, midi, share } from './export.js';
 
+const VERSION = '2.1';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -84,7 +85,7 @@ function renderHome() {
   <p class="lede">Elige un género: suena al instante y luego lo haces tuyo, golpe a golpe.</p>
   ${last ? `<div style="padding:0 20px 16px"><button class="btn pri" style="width:100%;height:54px;font-size:16px" data-act="resume" data-id="${esc(last.id)}">${I.play} Seguir con «${esc(last.name)}»</button></div>` : ''}
   <ul class="genres">${GENRES.map(g => `<li><button data-act="new" data-g="${g.id}" style="--gh:${g.hue}"><div><div class="g-name">${g.name}${g.sub ? `<small>${g.sub}</small>` : ''}</div><div class="g-desc">${g.desc}</div></div><div class="g-bpm">${g.def}<small>BPM</small></div></button></li>`).join('')}</ul>
-  <p class="h-note">Para tenerla como app: en Safari, Compartir → Añadir a pantalla de inicio. Funciona sin conexión.</p>`;
+  <p class="h-note">Para tenerla como app: en Safari, Compartir → Añadir a pantalla de inicio. Funciona sin conexión.<br>Versión ${VERSION}</p>`;
 }
 
 // ── ESTUDIO ──
