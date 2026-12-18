@@ -12,6 +12,10 @@ Es una web app instalable (PWA): funciona a pantalla completa y sin conexión un
 - «Mutar» crea timbres nuevos a partir de cada sonido.
 - Modo canción con intro, verso, estribillo, puente y outro, con fills, subidas e impactos.
 - Exporta WAV 24 bits (mezcla y stems por pista) y MIDI multipista para FL Studio u otro DAW.
+- **Mis sonidos:** importa tus propios samples (WAV, MP3, AIFF o un ZIP con carpetas). Se clasifican solos
+  (kick, caja/clap, hats, open, perc, 808), se igualan de volumen y los 808 se afinan automáticamente al tono
+  de cada beat. Se guardan solo en el dispositivo (IndexedDB); nunca se suben a ningún sitio.
+- Master con limitador de anticipación (AudioWorklet): volumen competitivo con techo a −1 dBFS.
 
 ## Técnica
 

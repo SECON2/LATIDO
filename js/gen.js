@@ -1,6 +1,6 @@
 // LATIDO · gen.js — teoría musical, generación de ideas y línea de tiempo (eventos por paso)
 import { G, CHORD_STYLES, SONGS, SECTION } from './genres.js';
-import { DRUMS, BASS, INST, LANES } from './sounds.js';
+import { DRUMS, BASS, INST, LANES, userSound } from './sounds.js';
 
 export const SCALES = { minor: [0, 2, 3, 5, 7, 8, 10], harmonicMinor: [0, 2, 3, 5, 7, 8, 11], phrygian: [0, 1, 3, 5, 7, 8, 10], dorian: [0, 2, 3, 5, 7, 9, 10], major: [0, 2, 4, 5, 7, 9, 11] };
 export const SCALE_NAMES = { minor: 'Menor', harmonicMinor: 'Menor armónica', phrygian: 'Frigia', dorian: 'Dórica', major: 'Mayor' };
@@ -13,6 +13,15 @@ const rnd = Math.random;
 const pick = a => a[Math.floor(rnd() * a.length)];
 // elige con preferencia por los primeros elementos
 const pickFront = a => a[Math.min(a.length - 1, Math.floor(Math.pow(rnd(), 1.7) * a.length))];
+
+// «Mis sonidos»: lib.js lo rellena; si use=true las ideas nuevas tiran de aquí
+export const POOL = { use: true, kick: [], snare: [], hat: [], open: [], perc: [], bass: [] };
+export function poolPick(lane, genre) {
+  const l = POOL.use && POOL[lane];
+  if (!l || !l.length) return null;
+  const tagged = l.filter(x => x.tags.includes(genre));
+  return pick(tagged.length && rnd() < .8 ? tagged : l).id;
+}
 const pickW = list => { let t = list.reduce((s, x) => s + x[1], 0), r = rnd() * t; for (const [v, w] of list) { if ((r -= w) <= 0) return v; } return list[0][0]; };
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -88,6 +97,7 @@ export const MEL_ROWS = 15;
 export function sound(track, ref) {
   if (ref && ref.p) return ref;
   const id = ref && ref.id;
+  if (id && id.startsWith('u:')) { const u = userSound(track, id); if (u) return u; }
   if (track === 'bass') return BASS[id] || BASS.b_sucio;
   if (track === 'chords' || track === 'mel') return INST[id] || INST.piano;
   return (DRUMS[track] && DRUMS[track][id]) || Object.values(DRUMS[track])[0];
@@ -118,7 +128,7 @@ export function rollProg(p) {
 
 export function rollDrum(p, lane, keepSound) {
   const g = G[p.genre];
-  if (!keepSound || !p.drums[lane]) p.drums[lane] = { sound: { id: pickFront(g.kit[lane]) }, steps: [] };
+  if (!keepSound || !p.drums[lane]) p.drums[lane] = { sound: { id: poolPick(lane, p.genre) || pickFront(g.kit[lane]) }, steps: [] };
   let st = parse(pickFront(g.drums[lane]));
   const prev = p.drums[lane].steps.join();
   if (prev && st.join() === prev && g.drums[lane].length > 1) st = parse(pick(g.drums[lane].filter(s => parse(s).join() !== prev)));
@@ -130,7 +140,7 @@ export function rollDrum(p, lane, keepSound) {
 
 export function rollBass(p, keepSound) {
   const g = G[p.genre];
-  if (!keepSound || !p.bass) p.bass = { sound: { id: pickFront(g.bass) }, steps: [] };
+  if (!keepSound || !p.bass) p.bass = { sound: { id: poolPick('bass', p.genre) || pickFront(g.bass) }, steps: [] };
   let on;
   if (g.bassR) on = parse(pickFront(g.bassR)).map(v => v > 0);
   else { on = p.drums.kick.steps.map(v => v > 0); if (rnd() < .4) { const f = [14, 13, 11, 6].find(i => !on[i] && !on[i - 1]); if (f) on[f] = true; } }

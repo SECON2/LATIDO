@@ -125,10 +125,34 @@ function walk(o, amt, rnd, key) {
   return o;
 }
 
+// ── Mis sonidos (samples del usuario; lib.js rellena USER con sus metadatos) ──
+export const USER = {};
+export function userSound(track, id) {
+  const m = USER[id]; if (!m) return null;
+  if (track === 'bass') return { n: m.n, u: id, p: { kind: 'user', drive: 0, tone: 20000, decay: Math.max(.25, Math.min(3.5, m.dur || 2)), glide: .07 } };
+  return { n: m.n, u: id, p: { kind: 'user', pitch: 0, decay: 1, tone: 0, drive: 0 } };
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function mutateUser(preset, amt, rnd) {
+  const p = { ...preset.p };
+  if ('glide' in p) { // 808 propio: más o menos sucio, cola y brillo
+    p.drive = clamp((p.drive || 0) + (rnd() - .35) * .7 * amt * 2, 0, 1);
+    p.tone = rnd() < .5 ? 20000 : clamp(600 + rnd() * 5000, 400, 20000);
+    p.decay = clamp(p.decay * Math.exp((rnd() * 2 - 1) * amt), .25, 3.5);
+  } else { // golpe propio: afinación, cuerpo, brillo y saturación
+    p.pitch = clamp(Math.round(((p.pitch || 0) + (rnd() * 2 - 1) * 6 * amt) * 2) / 2, -7, 7);
+    p.decay = clamp((p.decay || 1) * Math.exp((rnd() * 2 - 1) * amt * 1.4), .2, 1);
+    p.tone = clamp((p.tone || 0) + (rnd() * 2 - 1) * amt * 1.6, -1, 1);
+    p.drive = rnd() < .45 ? clamp(rnd() * amt * 1.8, 0, 1) : (p.drive || 0) * .5;
+  }
+  return p;
+}
+
 // Devuelve un nuevo preset { n, fn?, p, seed } con el timbre transformado
 export function mutate(preset, amt = .45) {
   const seed = (Math.random() * 1e9) | 0;
   let s = seed; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  if (preset.u) return { ...preset, n: preset.n.split(' · ')[0] + ' · ' + WORDS[Math.floor(rnd() * WORDS.length)], p: mutateUser(preset, amt, rnd), seed, mut: true };
   const p = walk(preset.p, amt, rnd, '');
   if (p.kind === 'synth' && !p.fm && rnd() < .3) p.drive = Math.min(.8, (p.drive || 0) + rnd() * .4);
   const base = preset.n.split(' · ')[0];

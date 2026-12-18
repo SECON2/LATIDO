@@ -2,8 +2,9 @@
 // Programador con lookahead en un Worker, mezcla por pistas, master con glue + saturación + limitador,
 // y el mismo grafo sirve para el render offline (exportar WAV / stems).
 import { renderDrum, pluckString, impulse, vinyl, riser } from './dsp.js';
-import { FX } from './sounds.js';
-import { eventsAt, sound, TRACKS, songBars, sectionAt } from './gen.js';
+import { FX, DRUMS, BASS, USER, LANES } from './sounds.js';
+import { eventsAt, sound, TRACKS, songBars, sectionAt, bassRoot } from './gen.js';
+import { getBytes } from './lib.js';
 import { G } from './genres.js';
 
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -15,6 +16,10 @@ const PAN = { kick: 0, snare: 0, hat: .14, open: -.1, perc: -.2, bass: 0, chords
 const LOOK = 0.16;
 const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 export const volGain = v => v * v * 1.5625;
+const LIM_URL = new URL('./limiter.js', import.meta.url).href;
+const CEIL = 0.891; // −1 dBFS
+// empuje del limitador según la «Pegada» del master (dB)
+const limDrive = punch => Math.pow(10, (2 + punch * 5.5) / 20);
 
 const curveCache = new Map();
 function satCurve(d) {
@@ -42,6 +47,92 @@ export class Engine {
   constructor() {
     this.ctx = null; this.g = null; this.playing = false; this.mode = 'loop';
     this.buf = new Map(); this.samples = {}; this.loading = {}; this.q = []; this.onstep = null; this.onend = null; this.onkick = null;
+    this.wlOk = new WeakSet(); this.ubase = new Map(); this.uload = new Map();
+  }
+
+  // ── Mis sonidos: decodifica, recorta y normaliza el sample del usuario (una vez) ──
+  decodeAny(ab) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const c = this.ctx || (this.dctx = this.dctx || new OAC(1, 1, 48000));
+    return new Promise((ok, ko) => { const r = c.decodeAudioData(ab, ok, ko); if (r && r.catch) r.catch(ko); });
+  }
+  loadUser(id) {
+    if (this.ubase.has(id)) return Promise.resolve(this.ubase.get(id));
+    if (this.uload.has(id)) return this.uload.get(id);
+    const m = USER[id]; if (!m) return Promise.resolve(null);
+    const pr = getBytes(id).then(ab => ab ? this.decodeAny(ab) : null).then(buf => {
+      if (!buf) return null;
+      const sr = buf.sampleRate, s0 = Math.floor(m.start * sr), s1 = Math.min(buf.length, Math.ceil(m.end * sr)), n = Math.max(1, s1 - s0);
+      const C = Math.min(2, buf.numberOfChannels), out = new AudioBuffer({ length: n, sampleRate: sr, numberOfChannels: C });
+      const fi = Math.min(n, Math.round(.0005 * sr)), fo = Math.min(n, Math.round(.006 * sr));
+      for (let c = 0; c < C; c++) {
+        const d = buf.getChannelData(c), o = new Float32Array(n);
+        for (let i = 0; i < n; i++) o[i] = (d[s0 + i] || 0) * m.gain;
+        for (let i = 0; i < fi; i++) o[i] *= i / fi;
+        for (let i = 0; i < fo; i++) o[n - 1 - i] *= i / fo;
+        out.copyToChannel(o, c);
+      }
+      this.ubase.set(id, out); return out;
+    }).catch(e => { console.warn('user sample', id, e); return null; }).finally(() => this.uload.delete(id));
+    this.uload.set(id, pr); return pr;
+  }
+  userRefs(p) {
+    const ids = [];
+    for (const l of LANES) { const s = sound(l, p.drums[l].sound); if (s.u && USER[s.u]) ids.push(s.u); }
+    const b = sound('bass', p.bass.sound); if (b.u && USER[b.u]) ids.push(b.u);
+    return ids;
+  }
+  async ready(p) {
+    const wl = this.wlp ? Promise.race([this.wlp, new Promise(r => setTimeout(r, 600))]) : null; // el limitador listo antes del primer golpe
+    await Promise.all([wl, ...this.userRefs(p).map(id => this.loadUser(id))]); if (this.ctx) this.warm(p);
+  }
+  // golpe propio con mutación (afinación va por playbackRate; cola, tono y saturación se hornean)
+  userDrum(S) {
+    const base = this.ubase.get(S.u); if (!base) { this.loadUser(S.u); return null; }
+    const p = S.p; if (!((p.decay || 1) < 1) && !p.tone && !p.drive) return base;
+    const key = 'u|' + S.u + JSON.stringify(p); let b = this.buf.get(key); if (b) return b;
+    const sr = base.sampleRate, C = base.numberOfChannels;
+    const n = Math.min(base.length, Math.max(Math.round(.03 * sr), Math.round(base.length * (p.decay || 1)))), fs = Math.round(n * .35);
+    const t = p.tone || 0, klp = Math.exp(-2 * Math.PI * (20000 * Math.exp(Math.min(0, t) * 2.1)) / sr), khp = Math.exp(-2 * Math.PI * (30 * Math.exp(Math.max(0, t) * 2.3)) / sr);
+    const k = 1 + (p.drive || 0) * 5, td = Math.tanh(k), chans = []; let pk = 0;
+    for (let c = 0; c < C; c++) {
+      const d = base.getChannelData(c), o = new Float32Array(n); let l1 = 0, l2 = 0, h1 = 0, h2 = 0;
+      for (let i = 0; i < n; i++) {
+        let v = d[i];
+        if (t < 0) { l1 = v + (l1 - v) * klp; l2 = l1 + (l2 - l1) * klp; v = l2; }
+        else if (t > 0) { h1 = v + (h1 - v) * khp; const a = v - h1; h2 = a + (h2 - a) * khp; v = a - h2; }
+        if (p.drive) v = Math.tanh(k * v) / td;
+        if (n < base.length && i > fs) { const f = (i - fs) / (n - fs); v *= (1 - f) * (1 - f); }
+        o[i] = v; const a = Math.abs(v); if (a > pk) pk = a;
+      }
+      chans.push(o);
+    }
+    b = new AudioBuffer({ length: n, sampleRate: sr, numberOfChannels: C });
+    const g = pk > 0 ? .9 / pk : 1;
+    chans.forEach((o, c) => { for (let i = 0; i < n; i++) o[i] *= g; b.copyToChannel(o, c); });
+    this.buf.set(key, b); return b;
+  }
+  async previewUser(id) {
+    this.unlock(); const b = await this.loadUser(id); if (!b) return;
+    if (this.pv) { try { this.pv.stop(); } catch (e) { } }
+    const s = this.ctx.createBufferSource(), g = this.ctx.createGain(); s.buffer = b; g.gain.value = .8;
+    s.connect(g); g.connect(this.ctx.destination); s.start(this.ctx.currentTime + .01); this.pv = s;
+  }
+
+  // Limitador AudioWorklet: se carga por contexto (vivo y offline)
+  async loadWorklet(ctx) {
+    if (this.wlOk.has(ctx)) return true;
+    if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
+    try { await ctx.audioWorklet.addModule(LIM_URL); this.wlOk.add(ctx); return true; } catch (e) { console.warn('limiter', e); return false; }
+  }
+  attachLimiter(g, remix = true) {
+    const node = new AudioWorkletNode(g.ctx, 'latido-limiter', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+    node.parameters.get('ceil').value = CEIL;
+    try { g.limIn.disconnect(); } catch (e) { }
+    g.limIn.connect(node); node.connect(g.out); g.wl = node;
+    if (g.clip) { try { g.clip.disconnect(); } catch (e) { } g.lim = g.clip = null; }
+    g.out.gain.value = 1;
+    if (remix && g.p) this.mixTo(g, g.p);
   }
 
   // Debe llamarse dentro de un gesto del usuario (toque)
@@ -50,6 +141,7 @@ export class Engine {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'interactive' });
+      this.wlp = this.loadWorklet(this.ctx).then(ok => { if (ok && this.g && !this.g.wl && this.g.limIn) this.attachLimiter(this.g); });
       this.sr = this.ctx.sampleRate;
       this.noiseBuf = this.makeNoise(this.ctx);
       this.ctx.onstatechange = () => { if (this.ctx.state !== 'running' && document.visibilityState === 'visible') this.ctx.resume().catch(() => { }); };
@@ -78,7 +170,7 @@ export class Engine {
   async loadSet(name) {
     if (this.samples[name] || this.loading[name]) return this.loading[name];
     this.loading[name] = Promise.all(SETS[name].map(async m => {
-      const r = await fetch(`assets/${name}/${m}.mp3`); const ab = await r.arrayBuffer();
+      const r = await fetch(new URL(`../assets/${name}/${m}.mp3`, import.meta.url)); const ab = await r.arrayBuffer();
       const buf = await new Promise((ok, ko) => this.ctx.decodeAudioData(ab, ok, ko));
       const d = buf.getChannelData(0); let i = 0; while (i < d.length && Math.abs(d[i]) < 0.003) i++;
       return { m, buf, off: Math.max(0, i - 24) / buf.sampleRate };
@@ -88,7 +180,9 @@ export class Engine {
 
   // ── Buffers de batería (render JS, con caché) ──
   drumBuf(ctx, track, ref) {
-    const s = sound(track, ref), key = ctx.sampleRate + '|' + JSON.stringify(s.p) + (s.seed || 1);
+    const s = sound(track, ref);
+    if (s.u) return this.userDrum(s) || this.drumBuf(ctx, track, { id: Object.keys(DRUMS[track])[0] });
+    const key = ctx.sampleRate + '|' + JSON.stringify(s.p) + (s.seed || 1);
     let b = this.buf.get(key);
     if (!b) {
       const f = renderDrum(s.fn, s.p, ctx.sampleRate, s.seed || 1);
@@ -125,6 +219,7 @@ export class Engine {
     if (!this.ctx) return;
     for (const l of ['kick', 'snare', 'hat', 'open', 'perc']) this.drumBuf(this.ctx, l, p.drums[l].sound);
     for (const tr of ['chords', 'mel']) { const s = sound(tr, p[tr].sound).p; if (s.kind === 'sample') this.loadSet(s.set); }
+    for (const id of this.userRefs(p)) if (!this.ubase.has(id)) this.loadUser(id).then(() => { for (const l of ['kick', 'snare', 'hat', 'open', 'perc']) this.drumBuf(this.ctx, l, p.drums[l].sound); });
   }
 
   // ── Grafo ──
@@ -142,9 +237,15 @@ export class Engine {
       g.glue = ctx.createDynamicsCompressor(); g.glue.attack.value = .012; g.glue.release.value = .16; g.glue.knee.value = 8;
       g.make = gn(1);
       g.sat = ctx.createWaveShaper(); g.sat.oversample = '2x';
-      g.lim = ctx.createDynamicsCompressor(); g.lim.threshold.value = -2; g.lim.ratio.value = 20; g.lim.attack.value = .001; g.lim.release.value = .07; g.lim.knee.value = 0;
-      g.clip = ctx.createWaveShaper(); g.clip.curve = CLIP; g.clip.oversample = '4x';
-      hp.connect(g.trim); g.trim.connect(g.glue); g.glue.connect(g.make); g.make.connect(g.sat); g.sat.connect(g.lim); g.lim.connect(g.clip); g.clip.connect(g.out);
+      g.limIn = gn(1);
+      hp.connect(g.trim); g.trim.connect(g.glue); g.glue.connect(g.make); g.make.connect(g.sat); g.sat.connect(g.limIn);
+      g.p = p;
+      if (this.wlOk.has(ctx)) this.attachLimiter(g, false);
+      else { // reserva si no hay AudioWorklet: compresor rápido + recorte suave
+        g.lim = ctx.createDynamicsCompressor(); g.lim.threshold.value = -2; g.lim.ratio.value = 20; g.lim.attack.value = .001; g.lim.release.value = .07; g.lim.knee.value = 0;
+        g.clip = ctx.createWaveShaper(); g.clip.curve = CLIP; g.clip.oversample = '4x';
+        g.limIn.connect(g.lim); g.lim.connect(g.clip); g.clip.connect(g.out);
+      }
     }
     if (!opt.offline) { g.an = ctx.createAnalyser(); g.an.fftSize = 512; g.out.connect(g.an); }
     g.out.connect(ctx.destination);
@@ -181,6 +282,8 @@ export class Engine {
     g.tr.fx.vol.gain.value = opt.only && opt.only !== 'fx' ? 0 : .7;
     g.revRet.gain.value = .5 + m.space * .7;
     const beat = 60 / p.bpm; g.dlyL.delayTime.value = beat * .75; g.dlyR.delayTime.value = beat * .75;
+    g.p = p;
+    if (g.limIn) g.limIn.gain.value = g.wl ? limDrive(m.punch) : 1;
     if (g.glue) {
       g.glue.threshold.value = -12 - m.punch * 10; g.glue.ratio.value = 2 + m.punch * 2;
       g.make.gain.value = (this.MK ?? 1) * (1 + m.punch * .25);
@@ -195,8 +298,8 @@ export class Engine {
   keep(R, n) { if (R.src) { R.src.push(n); if (R.src.length > 600) R.src.splice(0, 200); } }
 
   drum(R, lane, v, t, k, rate = 1) {
-    const { ctx } = R, b = this.drumBuf(ctx, lane, R.p.drums[lane].sound);
-    const hits = v >= 3 ? v - 1 : 1;
+    const { ctx } = R, ref = R.p.drums[lane].sound, b = this.drumBuf(ctx, lane, ref), S = sound(lane, ref);
+    const hits = v >= 3 ? v - 1 : 1, pr = S.u && this.ubase.has(S.u) ? Math.pow(2, (S.p.pitch || 0) / 12) : 1;
     for (let i = 0; i < hits; i++) {
       const tt = t + i * R.sd / hits, s = ctx.createBufferSource(), gn = ctx.createGain();
       s.buffer = b;
@@ -204,7 +307,7 @@ export class Engine {
       if (hits > 1) vel = .5 + .5 * (i + 1) / hits;
       if (lane === 'hat' && hits === 1 && k % 2 === 1) vel *= .74;
       if (lane === 'hat' || lane === 'perc') vel *= 1 + (Math.random() - .5) * .14;
-      s.playbackRate.value = rate * (hits > 1 && lane === 'hat' ? 1 + i * .015 : 1);
+      s.playbackRate.value = rate * pr * (hits > 1 && lane === 'hat' ? 1 + i * .015 : 1);
       gn.gain.value = vel; s.connect(gn); gn.connect(this.track(R, lane));
       s.start(tt); this.keep(R, s);
       if (lane === 'open') R.lastOpen = { gn, t: tt };
@@ -219,8 +322,33 @@ export class Engine {
     for (const tr of ['chords', 'mel']) { const x = R.g.tr[tr].duck.gain; x.setTargetAtTime(1 - d * .7, t, .004); x.setTargetAtTime(1, t + .05, .08); }
   }
 
+  // 808 propio: se afina solo (playbackRate) a cada nota del bajo, con glides incluidos
+  bassUser(R, e, t, S, buf) {
+    const { ctx } = R, P = S.p, root = (USER[S.u] && USER[S.u].root) ?? 36, dur = e.len * R.sd;
+    if (R.lastBass) { R.lastBass.vca.gain.setTargetAtTime(0, t, .006); R.lastBass = null; }
+    const off = 12 * Math.max(-2, Math.min(2, Math.round((root - bassRoot(R.p, 0)) / 12)));
+    const rate = m => Math.pow(2, (m + off - root) / 12);
+    const src = ctx.createBufferSource(), vca = ctx.createGain(); src.buffer = buf;
+    const r0 = rate(e.midi); let cur = r0;
+    src.playbackRate.setValueAtTime(r0, t);
+    for (const gl of e.glides) { const tg = t + gl.dt * R.sd, nr = rate(gl.midi); src.playbackRate.setValueAtTime(cur, tg); src.playbackRate.exponentialRampToValueAtTime(nr, tg + P.glide); cur = nr; }
+    let head = src;
+    if (P.drive > .02) { const sh = ctx.createWaveShaper(), post = ctx.createGain(); sh.curve = satCurve(.6 + P.drive * 5); sh.oversample = '2x'; post.gain.value = 1 / (1 + P.drive * .55); head.connect(sh); sh.connect(post); head = post; }
+    if (P.tone < 19000) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = P.tone; lp.Q.value = .7; head.connect(lp); head = lp; }
+    head.connect(vca); vca.connect(this.track(R, 'bass'));
+    vca.gain.setValueAtTime(1, t);
+    const natural = buf.duration / Math.min(r0, cur);
+    if (P.decay < natural - .05) vca.gain.setTargetAtTime(0, t + P.decay * .45, P.decay * .2);
+    const end = t + Math.min(dur, natural, P.decay * 1.6 + .05);
+    vca.gain.setTargetAtTime(0, end, .012);
+    src.start(t); src.stop(end + .1); this.keep(R, src);
+    R.lastBass = { vca, end };
+  }
+
   bass(R, e, t) {
-    const { ctx } = R, P = sound('bass', R.p.bass.sound).p, f = mtof(e.midi), dur = e.len * R.sd;
+    const S0 = sound('bass', R.p.bass.sound);
+    if (S0.u) { const b = this.ubase.get(S0.u); if (b) return this.bassUser(R, e, t, S0, b); this.loadUser(S0.u); }
+    const { ctx } = R, P = S0.u ? BASS.b_sucio.p : S0.p, f = mtof(e.midi), dur = e.len * R.sd;
     if (R.lastBass) { R.lastBass.vca.gain.setTargetAtTime(0, t, .006); R.lastBass = null; }
     const vca = ctx.createGain(), sh = ctx.createWaveShaper(), lp = ctx.createBiquadFilter(), pre = ctx.createGain(), post = ctx.createGain();
     lp.type = 'lowpass'; lp.frequency.value = P.tone; lp.Q.value = .7;
@@ -444,6 +572,8 @@ export class Engine {
     const len = Math.ceil((steps * sd + tail + .05) * sr);
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const oc = new OAC({ numberOfChannels: 2, length: len, sampleRate: sr });
+    if (!opt.only) await this.loadWorklet(oc);
+    await Promise.all(this.userRefs(p).map(id => this.loadUser(id)));
     for (const tr of ['chords', 'mel']) { const s = sound(tr, p[tr].sound).p; if (s.kind === 'sample') await this.loadSet(s.set); }
     const g = this.graph(oc, p, { offline: true, stem: !!opt.only, only: opt.only });
     if (opt.only && opt.only !== 'fx') g.tr.fx.vol.gain.value = 0;

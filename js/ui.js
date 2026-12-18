@@ -2,7 +2,8 @@
 import { Engine } from './engine.js';
 import * as M from './gen.js';
 import { GENRES, G, CHORD_STYLES, SONGS, SECTION, SECTION_ORDER } from './genres.js';
-import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate } from './sounds.js';
+import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from './sounds.js';
+import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
 import { wav, midi, share } from './export.js';
 
 const E = new Engine();
@@ -29,9 +30,10 @@ const I = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   copy: svg('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'),
   left: svg('<path d="m15 18-6-6 6-6"/>'), right: svg('<path d="m9 18 6-6-6-6"/>'),
+  wave: svg('<path d="M3 12h1M7 8v8M11 4v16M15 7v10M19 10v4"/>'),
 };
 
-const S = { p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
+const S = { libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
 
 // ── utilidades ──
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -76,7 +78,7 @@ function open(p) {
 function renderHome() {
   const saved = loadAll(), curId = localStorage.getItem(KEY + '.cur'), last = saved.find(x => x.id === curId) || saved[0];
   $('#home').innerHTML = `
-  <div class="h-top"><span></span>${saved.length ? `<button class="pill" data-act="projects">${I.folder} Mis beats · ${saved.length}</button>` : ''}</div>
+  <div class="h-top"><button class="pill" data-act="lib">${I.wave} Mis sonidos${libCount() ? ' · ' + libCount() : ''}</button>${saved.length ? `<button class="pill" data-act="projects">${I.folder} Mis beats · ${saved.length}</button>` : ''}</div>
   <div class="hero"><canvas id="hero-c" aria-hidden="true"></canvas></div>
   <div style="padding:0 20px 2px"><h1 style="margin:0;font:800 clamp(44px,14vw,64px)/1 var(--disp);letter-spacing:-.01em">LATIDO</h1></div>
   <p class="lede">Elige un género: suena al instante y luego lo haces tuyo, golpe a golpe.</p>
@@ -136,8 +138,10 @@ function head(title, sub, back) {
 const slider = (id, label, val, min, max, step, act, t, out, c) => `<label class="slider" style="--c:${c || 'var(--ink)'}"><span>${label}</span><input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-act="${act}" ${t ? `data-t="${t}"` : ''} style="--v:${(val - min) / (max - min) * 100}%"><output>${out}</output></label>`;
 const sndRow = t => {
   const s = M.sound(t, ref(t));
-  return `<div class="snd"><b>${esc(s.n)}<small>${s.mut ? 'Timbre mutado' : 'Sonido'}</small></b><button class="btn" data-act="mutate" data-t="${t}">${I.spark}Mutar</button><button class="btn" data-act="pick" data-t="${t}">Cambiar</button></div>`;
+  return `<div class="snd"><b>${esc(s.n)}<small>${s.u ? (s.mut ? 'Mi sonido · mutado' : t === 'bass' ? 'Mi 808 · ' + noteLbl(USER[s.u]) : 'Mi sonido') : s.mut ? 'Timbre mutado' : 'Sonido'}</small></b><button class="btn" data-act="mutate" data-t="${t}">${I.spark}Mutar</button><button class="btn" data-act="pick" data-t="${t}">Cambiar</button></div>`;
 };
+const noteLbl = m => { if (!m) return ''; const r = Math.round(m.root ?? 36); return `${M.NOTES[((r % 12) + 12) % 12]}${Math.floor(r / 12) - 1}${m.rsrc === 'none' ? ' (sin detectar)' : ''}`; };
+const mb = b => b > 1048576 ? (b / 1048576).toFixed(0) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 const volRow = t => slider('vol-' + t, 'Volumen', S.p.mix[t].v, 0, 1, .01, 'vol', t, Math.round(S.p.mix[t].v * 100), `var(--${t})`);
 
 const SHEETS = {
@@ -193,6 +197,12 @@ const SHEETS = {
     let html = head('Sonido · ' + LANE_NAMES[t], 'Toca para escuchar y elegir', t === 'chords' || t === 'mel' || t === 'bass' ? t : 'drums');
     if (cur.p) html += `<div class="grp">Ahora</div><div class="list"><div class="item on" style="--c:var(--${t})"><b>${esc(cur.n)}<small>Timbre mutado</small></b><span class="tag">Actual</span></div></div>`;
     html += `<div class="row" style="margin:10px 0 2px"><button class="btn hot wide" data-act="mutate" data-t="${t}">${I.spark}Mutar: timbre nuevo</button></div>`;
+    if (LANES.includes(t) || t === 'bass') {
+      const mine = byCat(t), cap = 40;
+      html += `<div class="grp">Mis sonidos${mine.length ? ' · ' + mine.length : ''}</div>`;
+      if (mine.length) html += `<div class="list">${mine.slice(0, cap).map(m => { const on = !cur.p && cur.id === m.id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${esc(m.id)}"><b>${esc(m.n)}${t === 'bass' ? `<small>Nota ${noteLbl(m)} · se afina sola</small>` : ''}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; }).join('')}</div>`;
+      html += `<div class="row" style="margin-top:8px"><button class="btn wide" data-act="openlib" data-c="${t}">${I.wave}${mine.length > cap ? `Ver los ${mine.length}` : mine.length ? 'Gestionar e importar' : 'Importar mis sonidos (kits, 808…)'}</button></div>`;
+    }
     html += `<div class="grp">Recomendados para ${g.name}</div><div class="list">${rec.map(item).join('')}</div>`;
     if (t === 'chords' || t === 'mel') html += INST_GROUPS.map(([n, ids]) => { const r = ids.filter(i => !rec.includes(i)); return r.length ? `<div class="grp">${n}</div><div class="list">${r.map(item).join('')}</div>` : ''; }).join('');
     else { const r = Object.keys(lib).filter(i => !rec.includes(i)); if (r.length) html += `<div class="grp">Más sonidos</div><div class="list">${r.map(item).join('')}</div>`; }
@@ -221,7 +231,7 @@ const SHEETS = {
       <div class="lbl">Master</div>
       ${slider('m-punch', 'Pegada', m.punch, 0, 1, .01, 'master', 'punch', Math.round(m.punch * 100))}
       ${slider('m-space', 'Espacio', m.space, 0, 1, .01, 'master', 'space', Math.round(m.space * 100))}
-      <p class="note">Pegada = compresión y saturación del master. Espacio = reverb y delay.</p>`;
+      <p class="note">Pegada = compresión, saturación y volumen final (limitador con techo a −1 dB: más fuerte sin distorsionar). Espacio = reverb y delay.</p>`;
   },
   song() {
     const p = S.p, bars = M.songBars(p), secs = bars * 4 * 60 / p.bpm, sel = Math.min(S.secSel, p.song.length - 1);
@@ -248,6 +258,24 @@ const SHEETS = {
         <div class="row" style="margin-top:12px"><button class="btn hot wide" data-act="exshare">${I.share}Compartir / Guardar</button></div>` :
         `<div class="row" style="margin-top:12px"><button class="btn pri wide" data-act="exgo" ${ex.busy || !(ex.mix || ex.stems || ex.midi) ? 'disabled' : ''}>Preparar archivos</button></div>`}
       <p class="note">Al compartir: «Guardar en Archivos» o AirDrop a tu ordenador y arrastra a FL Studio. El loop exportado empalma perfecto al repetirlo.</p>`;
+  },
+  lib() {
+    const n = libCount(), cat = S.libCat, list = byCat(cat), imp = S.imp, r = S.impRes;
+    const size = Object.values(USER).reduce((a, m) => a + (m.size || 0), 0);
+    const inStudio = S.p && !$('#studio').hidden;
+    let h = head('Mis sonidos', n ? `${n} sonidos · ${mb(size)} · solo en este iPhone` : 'Tus kits y 808, guardados solo en este iPhone', S.libBack);
+    if (imp) h += `<div class="lbl">Importando… <span id="imppct">${imp.i}/${imp.n}</span></div><div class="bar"><i id="impbar" style="width:${imp.n ? imp.i / imp.n * 100 : 0}%"></i></div><p class="note" id="impname">${esc(imp.name)}</p>`;
+    else h += `<label class="btn hot wide imp">${I.plus}Importar sonidos<input type="file" id="imp-in" multiple aria-label="Importar sonidos"></label>
+      <p class="note">WAV, MP3, AIFF o un ZIP. Para una carpeta entera: en Archivos, mantén pulsada la carpeta → Comprimir, y elige el ZIP. Se ordenan solos, se igualan de volumen y los 808 se afinan al tono de cada beat.</p>`;
+    if (r) h += `<div class="res"><b>${r.added ? `${r.added} sonidos añadidos` : 'No se añadió ningún sonido'}</b><small>${CATS.filter(c => r.cats[c]).map(c => `${CAT_NAMES[c]}: ${r.cats[c]}`).join(' · ')}${r.skipped ? `${r.added ? ' · ' : ''}${r.skipped} descartados (loops, voces, FX o melodías)` : ''}${r.dup ? ` · ${r.dup} ya estaban` : ''}${r.bad ? ` · ${r.bad} no se pudieron leer` : ''}</small></div>`;
+    if (!n) return h;
+    h += `<div class="toggle"><b>Usar en ideas nuevas<small>Los beats nuevos eligen kick, caja, hats, perc y 808 de aquí</small></b><button class="sw ${M.POOL.use ? 'on' : ''}" data-act="libuse" aria-label="Usar en ideas nuevas"></button></div>
+      ${inStudio ? `<div class="row" style="margin:4px 0 12px"><button class="btn wide" data-act="libkit">${I.dice}Kit al azar de mis sonidos en este beat</button></div>` : ''}
+      <div class="tabs">${CATS.map(c => `<button class="tab ${c === cat ? 'on' : ''}" style="--c:var(--${c})" data-act="libcat" data-c="${c}"><i></i>${CAT_NAMES[c]}<small>${byCat(c).length}</small></button>`).join('')}</div>
+      <div class="list">${list.map(m => `<div class="item" style="--c:var(--${cat})"><button class="grow" data-act="libplay" data-id="${esc(m.id)}"><b>${esc(m.n)}<small>${cat === 'bass' ? 'Nota ' + noteLbl(m) : m.dur.toFixed(2) + ' s'}${m.path ? ' · ' + esc(m.path.split('/').pop()) : ''}</small></b></button>${cat === 'bass' ? `<select data-ur="${esc(m.id)}" aria-label="Nota del 808">${M.NOTES.map((x, i) => `<option value="${i}" ${Math.round(m.root ?? 36) % 12 === i ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<select data-uc="${esc(m.id)}" aria-label="Categoría">${CATS.map(c => `<option value="${c}" ${c === m.cat ? 'selected' : ''}>${CAT_NAMES[c]}</option>`).join('')}<option value="del">Borrar…</option></select></div>`).join('') || '<p class="empty">Nada en esta categoría.</p>'}</div>
+      <p class="note">Toca un sonido para escucharlo. Si alguno cayó en otra categoría, cámbialo en su menú. En los 808 puedes corregir la nota.</p>
+      <div class="row" style="margin-top:12px"><button class="btn" data-act="libclear">${I.trash}Borrar todos</button></div>`;
+    return h;
   },
   name() {
     return head('Nombre del beat') + `<input class="name-in" id="name-in" value="${esc(S.p.name)}" maxlength="40" autocomplete="off" enterkeyhint="done">
@@ -441,7 +469,7 @@ async function doExport() {
 
 // ── Acciones ──
 const A = {
-  new(el) { E.unlock(); if (E.playing) E.stop(); S.mode = 'loop'; open(M.newProject(el.dataset.g)); E.play(S.p, 'loop'); renderPlay(); saveNow(); haptic(); },
+  async new(el) { E.unlock(); haptic(); if (E.playing) E.stop(); S.mode = 'loop'; open(M.newProject(el.dataset.g)); await E.ready(S.p); E.play(S.p, 'loop'); renderPlay(); saveNow(); },
   resume(el) { const x = loadAll().find(p => p.id === el.dataset.id); if (x) { E.unlock(); open(x); } },
   home() { if (E.playing) E.stop(); saveNow(); closeSheet(); $('#studio').hidden = true; $('#home').hidden = false; renderHome(); },
   play() { play(); haptic(); },
@@ -473,7 +501,23 @@ const A = {
   },
   clear(el) { const t = el.dataset.t; edit(p => { if (LANES.includes(t)) p.drums[t].steps = Array(16).fill(0); else if (t === 'bass') p.bass.steps = Array(16).fill(0); else p.mel.notes = []; }); },
   pick(el) { S.pick = el.dataset.t; openSheet('pick'); },
-  setsnd(el) { const t = S.pick, id = el.dataset.id; edit(p => setRef(p, t, { id }), true); preview(t); },
+  async setsnd(el) { const t = S.pick, id = el.dataset.id; if (id.startsWith('u:')) { E.unlock(); await E.loadUser(id); } edit(p => setRef(p, t, { id }), true); preview(t); },
+  lib() { S.libBack = null; S.impRes = null; openSheet('lib'); },
+  openlib(el) { S.libCat = el.dataset.c; S.libBack = 'pick'; S.impRes = null; openSheet('lib'); },
+  libcat(el) { S.libCat = el.dataset.c; renderSheet(); },
+  libplay(el) { E.previewUser(el.dataset.id); haptic(); },
+  libuse() { M.POOL.use = !M.POOL.use; try { localStorage.setItem(KEY + '.libuse', M.POOL.use ? '1' : '0'); } catch (e) { } renderSheet(); },
+  async libkit() {
+    E.unlock(); const pick = {};
+    for (const l of [...LANES, 'bass']) { const a = M.POOL[l]; if (a.length) pick[l] = a[Math.floor(Math.random() * a.length)].id; }
+    if (!Object.keys(pick).length) return;
+    await Promise.all(Object.values(pick).map(id => E.loadUser(id)));
+    edit(p => { for (const l in pick) setRef(p, l, { id: pick[l] }); }, true); haptic(); toast('Kit nuevo con tus sonidos');
+  },
+  async libclear() {
+    if (!confirm('¿Borrar todos tus sonidos importados de este iPhone? Los beats que los usen volverán a los sonidos de serie.')) return;
+    await removeSamples(Object.keys(USER)); E.ubase.clear(); S.impRes = null; renderSheet(); renderHome(); if (S.p) renderStudio(); toast('Sonidos borrados');
+  },
   mutate(el) { const t = el.dataset.t, s = M.sound(t, ref(t)); edit(p => setRef(p, t, mutate(s, t === 'mel' || t === 'chords' ? .4 : .5)), true); preview(t); haptic(); toast('Timbre nuevo: ' + sndName(t)); },
   csel(el) { S.chordSel = +el.dataset.i; renderSheet(); if (!E.playing) E.previewNote('chords', M.voicings(S.p)[S.chordSel].notes.map(n => n + 12 * (S.p.chords.oct || 0)), 8); },
   cdeg(el) { const d = +el.dataset.d; edit(p => { p.prog[S.chordSel].d = d; }); if (!E.playing) E.previewNote('chords', M.voicings(S.p)[S.chordSel].notes.map(n => n + 12 * (S.p.chords.oct || 0)), 8); },
@@ -527,7 +571,7 @@ const SL = {
   master(el, v) { S.p.mix.master[el.dataset.t] = v; E.mix(S.p); return Math.round(v * 100); },
   bparam(el, v) {
     const k = el.dataset.t, s = M.sound('bass', S.p.bass.sound);
-    S.p.bass.sound = { n: s.n.replace(/ \*$/, '') + ' *', p: { ...s.p, [k]: v }, mut: true };
+    S.p.bass.sound = { ...s, n: s.n.replace(/ \*$/, '') + ' *', p: { ...s.p, [k]: v }, mut: true };
     return k === 'drive' ? Math.round(v * 100) : k === 'decay' ? v.toFixed(1) + 's' : Math.round(v * 1000) + 'ms';
   },
   bpmr(el, v) { S.p.bpm = Math.round(v); const n = $('#bpmn'); if (n) n.firstChild.textContent = S.p.bpm; E.mix(S.p); return S.p.bpm; },
@@ -552,6 +596,30 @@ document.addEventListener('change', e => {
   save(); E.setProject(S.p); const top = $('#sheet-body').scrollTop; renderStudio(); $('#sheet-body').scrollTop = top;
 });
 document.addEventListener('click', e => { if (e.target.id === 'mcv') rollTap(e); });
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (el.id === 'imp-in') {
+    const files = [...el.files]; if (!files.length) return;
+    S.imp = { i: 0, n: files.length, name: 'Leyendo…' }; S.impRes = null; renderSheet();
+    const st = await importFiles(files, (i, n, name) => {
+      S.imp = { i, n, name };
+      const b = $('#impbar'), t = $('#imppct'), nm = $('#impname');
+      if (b) b.style.width = (n ? i / n * 100 : 0) + '%'; if (t) t.textContent = `${i}/${n}`; if (nm) nm.textContent = name;
+    });
+    S.imp = null; S.impRes = st;
+    const first = CATS.find(c => st.cats[c]); if (first) S.libCat = first;
+    if (S.sheet === 'lib') renderSheet(); if (!$('#home').hidden) renderHome();
+    toast(st.added ? `${st.added} sonidos añadidos` : 'No se añadió ningún sonido'); haptic();
+    return;
+  }
+  if (el.dataset && el.dataset.uc) {
+    const id = el.dataset.uc, v = el.value;
+    if (v === 'del') { if (confirm('¿Borrar este sonido?')) { await removeSamples([id]); E.ubase.delete(id); toast('Sonido borrado'); } }
+    else { await setCat(id, v); toast('Movido a ' + CAT_NAMES[v]); }
+    renderSheet(); if (!$('#home').hidden) renderHome(); else if (S.p) renderStudio();
+  }
+  if (el.dataset && el.dataset.ur) { await setRoot(el.dataset.ur, +el.value); E.previewUser(el.dataset.ur); toast('Nota corregida'); renderSheet(); }
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && S.sheet) closeSheet();
   if (e.key === 'Enter' && e.target.id === 'name-in') A.rename();
@@ -559,6 +627,8 @@ document.addEventListener('keydown', e => {
 });
 
 export function start() {
+  try { M.POOL.use = localStorage.getItem(KEY + '.libuse') !== '0'; } catch (e) { }
+  loadLibrary().then(() => { if (!$('#home').hidden) renderHome(); });
   renderHome();
   requestAnimationFrame(frame);
 }
