@@ -16,6 +16,16 @@ Es una web app instalable (PWA): funciona a pantalla completa y sin conexión un
   (kick, caja/clap, hats, open, perc, 808), se igualan de volumen y los 808 se afinan automáticamente al tono
   de cada beat. Se guardan solo en el dispositivo (IndexedDB); nunca se suben a ningún sitio.
 - Master con limitador de anticipación (AudioWorklet): volumen competitivo con techo a −1 dBFS.
+- **Vibes:** cada género tiene subestilos (reggaetón clásico, romántico o perreo; trap oscuro, melódico o rage;
+  R&B neo soul o alternativo; hip hop clásico o lo-fi; drill UK o NY; Detroit clásico u oscuro; urbano trap latino
+  o melódico) que deciden a la vez tempo, escala, sonidos, groove y armonía (novenas y undécimas en R&B).
+- **Cerebro productor:** el 2º y el 4º compás varían solos (rolls de hats con cambio de tono, tresillos, fills,
+  808 que desliza); groove humano con desfase propio por pista; melodías por motivo que se repiten y contestan;
+  arreglo de productor (verso más limpio para la voz, parón antes del estribillo, corte del 808).
+- **Dirigir:** «+ Oscuro», «+ Energía», «+ Simple» y «+ Sucio» transforman el beat en un toque (con deshacer).
+- **Aprende tu gusto:** ♥ y exportar suman; descartar una idea en segundos resta. Las ideas nuevas se eligen
+  entre varias candidatas según lo que te gusta. Todo se queda en el dispositivo.
+- Desliza una pista a la izquierda para otra idea y a la derecha para volver a la anterior.
 
 ## Técnica
 

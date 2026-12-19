@@ -3,7 +3,8 @@
 // y el mismo grafo sirve para el render offline (exportar WAV / stems).
 import { renderDrum, pluckString, hall, vinyl, riser } from './dsp.js';
 import { FX, DRUMS, BASS, USER, LANES, INST } from './sounds.js';
-import { eventsAt, sound, TRACKS, songBars, sectionAt, bassRoot } from './gen.js';
+import { eventsAt, sound, TRACKS, songBars, sectionAt, bassRoot, cfg } from './gen.js';
+const DRUM_SET = new Set(['kick', 'snare', 'hat', 'open', 'perc']);
 import { getBytes } from './lib.js';
 import { G } from './genres.js';
 import { SND } from './snd.js';
@@ -355,7 +356,7 @@ export class Engine {
       g.sat.curve = softCurve(.6 + m.punch * .8);
     }
   }
-  mix(p) { if (this.g) this.mixTo(this.g, p); }
+  mix(p) { if (this.g) this.mixTo(this.g, p); if (this.playing && this.R && this.R.vg) this.R.vg.gain.setTargetAtTime((p.vinyl || 0) * .22, this.ctx.currentTime, .08); }
 
   // ── Voces ──
   // R = { ctx, g, p, sd (duración de paso), lastOpen, lastBass, src:[] }
@@ -371,24 +372,25 @@ export class Engine {
     if (Math.abs(bd) <= 3) best = bd;
     return Math.pow(2, best / 12);
   }
-  drum(R, lane, v, t, k, rate = 1) {
+  drum(R, lane, v, t, k, rate = 1, pr = 0, po = 0) {
     const { ctx } = R, ref = R.p.drums[lane].sound, S = sound(lane, ref);
-    const hits = v >= 3 ? v - 1 : 1, alt = v === 2 && !!S.alt && this.smp.has(S.alt);
+    const hits = v === 6 ? 3 : v >= 3 ? v - 1 : 1, span = v === 6 ? 2 : 1, alt = v === 2 && !!S.alt && this.smp.has(S.alt);
     const live = (S.u && this.ubase.has(S.u)) || (S.smp && this.smp.has(alt ? S.alt : S.smp));
-    let pr = live ? Math.pow(2, (S.p.pitch || 0) / 12) : 1;
-    if (lane === 'kick' && live && S.smp) pr *= this.kickTune(R, S);
+    let pr0 = live ? Math.pow(2, (S.p.pitch || 0) / 12) : 1;
+    if (lane === 'kick' && live && S.smp) pr0 *= this.kickTune(R, S);
     const mg = live && S.smp ? (SND[alt ? S.alt : S.smp].g || 1) : 1;
     R.rr = R.rr || {};
     const nv = live && S.smp ? this.smp.get(alt ? S.alt : S.smp).length : 1;
     for (let i = 0; i < hits; i++) {
-      const tt = t + i * R.sd / hits, s = ctx.createBufferSource(), gn = ctx.createGain();
+      const tt = t + i * span * R.sd / hits, s = ctx.createBufferSource(), gn = ctx.createGain();
       const n = nv > 1 ? nv : 1, vi = R.rr[lane] = n > 1 ? ((R.rr[lane] || 0) + 1 + Math.floor(Math.random() * (n - 1))) % n : 0; // nunca el mismo golpe dos veces seguidas
       s.buffer = this.drumBuf(ctx, lane, ref, vi, alt);
       let vel = v === 2 && !alt ? .5 : 1;
-      if (hits > 1) vel = .5 + .5 * (i + 1) / hits;
-      if (lane === 'hat' && hits === 1 && k % 2 === 1) vel *= .74;
+      if (v === 6) vel = [.95, .7, .82][i];
+      else if (hits > 1) vel = .5 + .5 * (i + 1) / hits;
+      if (lane === 'hat' && hits === 1) vel *= R.p.hum ? [1, .7, .87, .73][k % 4] : k % 2 === 1 ? .74 : 1; // acentos de batería real
       if (lane === 'hat' || lane === 'perc') vel *= 1 + (Math.random() - .5) * .14;
-      s.playbackRate.value = rate * pr * (hits > 1 && lane === 'hat' ? 1 + i * .015 : 1);
+      s.playbackRate.value = rate * pr0 * (hits > 1 && lane === 'hat' ? 1 + i * .015 : 1) * (pr || po ? Math.pow(2, (po + i * pr) / 12) : 1);
       gn.gain.value = vel * mg * (alt ? .9 : 1);
       if (v === 2 && !alt && live && lane !== 'kick') { const lpf = ctx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = 6500; lpf.Q.value = .5; s.connect(lpf); lpf.connect(gn); }
       else s.connect(gn);
@@ -605,9 +607,11 @@ export class Engine {
 
   step(R, k, t) {
     const evs = eventsAt(R.p, k, R.mode), sw = (k % 2) ? (R.p.swing - .5) * 2 * R.sd : 0;
-    const hasOpen = evs.some(e => e.tr === 'open');
+    const hasOpen = evs.some(e => e.tr === 'open'), gr = R.p.hum ? cfg(R.p).groove : null;
     for (const e of evs) {
-      const tt = t + sw;
+      let tt = t + sw;
+      // groove humano: cada pista con su desfase (ms; + = detrás del tiempo) y un poco de imprecisión
+      if (gr && DRUM_SET.has(e.tr)) tt = Math.max(R.ctx.currentTime, tt + ((gr[e.tr === 'open' ? 'hat' : e.tr] || 0) + (Math.random() - .5) * 2 * gr.jit * (e.tr === 'kick' ? .3 : 1)) / 1000);
       if (R.only && e.tr !== R.only && e.tr !== 'sec') { // stem: solo su pista (el kick sigue empujando el ducking)
         if (e.tr === 'kick' && e.v) this.duck(R, tt);
         if (e.tr === 'hat' && e.v && !hasOpen && R.lastOpen && R.lastOpen.t < tt) { R.lastOpen.gn.gain.setTargetAtTime(0, tt, .01); R.lastOpen = null; }
@@ -619,7 +623,7 @@ export class Engine {
         case 'bass': this.bass(R, e, tt); break;
         case 'chords': case 'mel': this.note(R, e.tr, e.midi, tt + (e.off || 0) + (e.tr === 'mel' ? (Math.random() - .5) * .004 : 0), e.len * R.sd, e.v, e.pan || 0); break;
         case 'hat': if (hasOpen) break;
-        default: this.drum(R, e.tr, e.v, tt, k); if (e.tr === 'kick' && this.onkick && !R.offline) this.onkick(tt);
+        default: this.drum(R, e.tr, e.v, tt, k, 1, e.pr, e.po); if (e.tr === 'kick' && this.onkick && !R.offline) this.onkick(tt);
       }
     }
   }
@@ -634,7 +638,7 @@ export class Engine {
     const sd = 60 / p.bpm / 4;
     this.R = { ctx: this.ctx, g: this.g, p, sd, mode, src: [] };
     this.k = fromBar * 16; this.nextT = this.ctx.currentTime + .06; this.q = [];
-    if (p.vinyl > 0) { const v = this.ctx.createBufferSource(), vg = this.ctx.createGain(); v.buffer = this.vinylBuf(this.ctx); v.loop = true; vg.gain.value = p.vinyl * .22; v.connect(vg); vg.connect(this.g.tr.fx.in); v.start(this.nextT); this.R.src.push(v); }
+    { const v = this.ctx.createBufferSource(), vg = this.ctx.createGain(); v.buffer = this.vinylBuf(this.ctx); v.loop = true; vg.gain.value = (p.vinyl || 0) * .22; v.connect(vg); vg.connect(this.g.tr.fx.in); v.start(this.nextT); this.R.src.push(v); this.R.vg = vg; } // vinilo en vivo: se puede subir sin parar
     this.playing = true; this.worker.postMessage('go'); this.tick();
   }
   tick() {

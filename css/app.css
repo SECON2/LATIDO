@@ -71,6 +71,24 @@ svg { display: block; }
 .seg button { height: 32px; padding: 0 11px; border-radius: 9px; font-weight: 700; font-size: 14px; color: var(--mut); }
 .seg button.on { background: var(--s3); color: var(--ink); }
 
+.vibe { display: flex; gap: 8px; padding: 0 16px 6px; align-items: center; }
+.vibe .seg { flex: 1; display: flex; overflow-x: auto; scrollbar-width: none; }
+.vibe .seg::-webkit-scrollbar { display: none; }
+.vibe .seg button { flex: 1 0 auto; white-space: nowrap; }
+.heart { flex: none; width: 44px; height: 40px; border-radius: 12px; background: var(--s1); border: 1px solid var(--line); display: grid; place-items: center; color: var(--mut); transition: color .2s, background .2s; }
+.heart svg { width: 21px; height: 21px; }
+.heart.on { color: #ff5577; background: #ff557714; border-color: #ff557755; }
+.heart.pop svg { animation: pop .42s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes pop { 0% { transform: scale(.6) } 60% { transform: scale(1.25) } 100% { transform: scale(1) } }
+.steer { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 0 16px 8px; }
+.steer button { height: 34px; padding: 0 4px; border-radius: 11px; border: 1px dashed var(--line); color: var(--mut); font-weight: 700; font-size: 12.5px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; overflow: hidden; }
+.steer button:active { background: var(--s2); color: var(--ink); }
+.steer svg { width: 14px; height: 14px; flex: none; }
+.lane-main { touch-action: pan-y; }
+.lane.in-l .lane-main { animation: inL .3s cubic-bezier(.2, .8, .2, 1); }
+.lane.in-r .lane-main { animation: inR .3s cubic-bezier(.2, .8, .2, 1); }
+@keyframes inL { from { transform: translateX(46px); opacity: .2 } }
+@keyframes inR { from { transform: translateX(-46px); opacity: .2 } }
 .lanes { list-style: none; margin: 4px 12px 0; padding: 0; display: grid; gap: 6px; }
 .lane { display: grid; grid-template-columns: 1fr 44px 44px; align-items: center; background: var(--s1); border-radius: 16px; border: 1px solid #ffffff08; overflow: hidden; }
 .lane.off { opacity: .45; }

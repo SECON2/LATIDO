@@ -47,8 +47,8 @@ export function midi(p, mode) {
     for (const e of eventsAt(p, k, mode)) {
       if (!notes[e.tr]) continue;
       if (['kick', 'snare', 'hat', 'open', 'perc'].includes(e.tr)) {
-        const hits = e.v >= 3 ? e.v - 1 : 1;
-        for (let i = 0; i < hits; i++) notes[e.tr].push({ t: t + Math.round(i * T16 / hits), m: 60, v: vel(e.v === 2 ? .5 : hits > 1 ? .5 + .5 * (i + 1) / hits : 1), d: Math.max(1, Math.round(T16 / hits) - 1) });
+        const hits = e.v === 6 ? 3 : e.v >= 3 ? e.v - 1 : 1, span = e.v === 6 ? 2 : 1;
+        for (let i = 0; i < hits; i++) notes[e.tr].push({ t: t + Math.round(i * span * T16 / hits), m: 60, v: vel(e.v === 2 ? .5 : e.v === 6 ? [.95, .7, .82][i] : hits > 1 ? .5 + .5 * (i + 1) / hits : 1), d: Math.max(1, Math.round(span * T16 / hits) - 1) });
       } else if (e.tr === 'bass') {
         const pts = [{ dt: 0, midi: e.midi }, ...e.glides];
         pts.forEach((g, i) => { const nx = pts[i + 1] ? pts[i + 1].dt : e.len; notes.bass.push({ t: t + g.dt * T16, m: g.midi, v: 110, d: (nx - g.dt) * T16 }); });

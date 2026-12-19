@@ -5,8 +5,9 @@ import { GENRES, G, CHORD_STYLES, SONGS, SECTION, SECTION_ORDER } from './genres
 import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from './sounds.js';
 import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
 import { wav, midi, share } from './export.js';
+import * as TS from './taste.js';
 
-const VERSION = '2.6';
+const VERSION = '2.7';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -32,14 +33,22 @@ const I = {
   copy: svg('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'),
   left: svg('<path d="m15 18-6-6 6-6"/>'), right: svg('<path d="m9 18 6-6-6-6"/>'),
   wave: svg('<path d="M3 12h1M7 8v8M11 4v16M15 7v10M19 10v4"/>'),
+  heart: svg('<path d="M12 20.3s-7.4-4.6-9.5-9C1 8 2.9 4.4 6.6 4.4c2.1 0 3.5 1.1 4.4 2.6.9-1.5 2.3-2.6 4.4-2.6 3.7 0 5.6 3.6 4.1 6.9-2.1 4.4-9.5 9-9.5 9z"/>'),
+  moon: svg('<path d="M20 14.6A8.2 8.2 0 0 1 9.4 4 8.2 8.2 0 1 0 20 14.6z"/>'),
+  bolt: svg('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/>'),
+  less: svg('<path d="M4 7h16M4 12h10M4 17h5"/>'),
+  flame: svg('<path d="M12 22c3.9 0 6.8-2.7 6.8-6.4 0-3.4-2.3-5.4-3.8-8.4-.6 1.9-1.6 3-2.9 3.4C12.4 7 11.3 4 8.8 2c.1 4-3.6 6.4-3.6 11.5C5.2 18.8 8.1 22 12 22z"/>'),
 };
 
-const S = { libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
+const S = { hist: {}, anim: null, swipeT: 0, gen: null, libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
 
 // ── utilidades ──
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2200); }
 function haptic() { try { $('#hap').click(); } catch (e) { } }
 const keyName = p => M.NOTES[p.root] + ' ' + M.SCALE_NAMES[p.scale].toLowerCase();
+const subN = n => n === n.toUpperCase() ? n : n[0].toLowerCase() + n.slice(1);
+const genreLbl = p => { const c = M.cfg(p); return c.name + (c.subName ? ' ' + subN(c.subName) : ''); };
+const subLine = p => `${genreLbl(p)} · ${keyName(p)} · ${p.bpm} BPM`;
 const keyShort = p => M.NOTES[p.root].replace('#', 's') + (p.scale === 'major' ? '' : 'm');
 const ref = t => LANES.includes(t) ? S.p.drums[t].sound : t === 'bass' ? S.p.bass.sound : S.p[t].sound;
 const setRef = (p, t, r) => { if (LANES.includes(t)) p.drums[t].sound = r; else if (t === 'bass') p.bass.sound = r; else p[t].sound = r; };
@@ -60,6 +69,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ── edición con deshacer ──
 function edit(fn, warm) {
   S.undo.push(JSON.stringify(S.p)); if (S.undo.length > 80) S.undo.shift(); S.redo = [];
+  if (S.gen) S.gen.dirty = true;
   fn(S.p); after(warm);
 }
 function after(warm) { E.setProject(S.p); if (warm) E.warm(S.p); save(); renderStudio(); if (S.sheet) renderSheet(); }
@@ -70,7 +80,7 @@ function undo() {
 }
 
 function open(p) {
-  S.p = p; S.undo = []; S.redo = [];
+  S.p = p; S.undo = []; S.redo = []; S.hist = {}; S.gen = null;
   E.p = p; E.setProject(p); E.warm(p);
   $('#home').hidden = true; $('#studio').hidden = false; renderStudio();
 }
@@ -96,7 +106,8 @@ function laneHTML(t) {
   else if (t === 'bass') viz = `<div class="strip">${p.bass.steps.map(n => `<i class="${n ? (n.s ? 'soft' : 'on') : ''}"></i>`).join('')}</div>`;
   else if (t === 'chords') viz = `<div class="cstrip">${M.voicings(p).map(c => `<i>${esc(c.name)}</i>`).join('')}</div>`;
   else viz = `<div class="mstrip">${p.mel.notes.map(n => `<i style="left:${n.t / 64 * 100}%;width:${Math.max(1.2, n.l / 64 * 100)}%;top:${(14 - n.r) / 14 * 85 + 4}%"></i>`).join('')}<u hidden></u></div>`;
-  return `<li class="lane ${off ? 'off' : ''}" style="--c:var(--${t})" data-t="${t}">
+  const an = S.anim && S.anim.t === t ? ' in-' + S.anim.d : '';
+  return `<li class="lane ${off ? 'off' : ''}${an}" style="--c:var(--${t})" data-t="${t}">
     <button class="lane-main" data-act="edit" data-t="${t}"><div class="lane-name"><b><i></i>${name}</b><span>${esc(sndName(t))}</span></div>${viz}</button>
     <button class="ib" data-act="roll" data-t="${t}" aria-label="Otra idea: ${name}">${I.dice}</button>
     <button class="ib ${mx.m ? 'm-on' : ''}" data-act="mute" data-t="${t}" aria-label="Silenciar ${name}">${mx.m ? I.mute : I.spk}</button>
@@ -108,7 +119,7 @@ function renderStudio() {
   $('#studio').innerHTML = `
   <header class="top">
     <button class="ib" data-act="home" aria-label="Inicio">${I.back}</button>
-    <button class="title" data-act="sheet" data-s="name"><b>${esc(p.name)}</b><span id="sub">${g.name} · ${keyName(p)} · ${p.bpm} BPM</span></button>
+    <button class="title" data-act="sheet" data-s="name"><b>${esc(p.name)}</b><span id="sub">${esc(subLine(p))}</span></button>
     <button class="btn-x" data-act="sheet" data-s="export">${I.share}Exportar</button>
   </header>
   <div class="scroll-y">
@@ -119,6 +130,8 @@ function renderStudio() {
       <button class="chip" data-act="sheet" data-s="tempo">${p.bpm} <small>BPM</small></button>
       <button class="chip" data-act="sheet" data-s="mix" aria-label="Mezcla">${I.mix.replace('<svg', '<svg width="20" height="20"')}</button>
     </div>
+    <div class="vibe"><div class="seg" role="group" aria-label="Vibe">${g.subs.map(x => `<button data-act="sub" data-s="${x.id}" class="${p.sub === x.id ? 'on' : ''}">${esc(x.n)}</button>`).join('')}</div><button class="heart ${p.liked ? 'on' : ''}" data-act="like" aria-label="Me gusta" aria-pressed="${!!p.liked}">${p.liked ? I.heart.replace('fill="none"', 'fill="currentColor"') : I.heart}</button></div>
+    <div class="steer">${[['dark', I.moon, 'Oscuro'], ['energy', I.bolt, 'Energía'], ['simple', I.less, 'Simple'], ['dirty', I.flame, 'Sucio']].map(([k, ic, n]) => `<button data-act="steer" data-k="${k}" aria-label="Más ${n.toLowerCase()}">${ic}+ ${n}</button>`).join('')}</div>
     <ul class="lanes">${TR.map(laneHTML).join('')}</ul>
   </div>
   <nav class="dock">
@@ -127,7 +140,7 @@ function renderStudio() {
     <button data-act="sheet" data-s="song">${I.song}Canción</button>
   </nav>`;
   $('#studio .scroll-y').scrollTop = top;
-  lastStep = -1;
+  lastStep = -1; S.anim = null;
 }
 
 // ── HOJAS ──
@@ -148,11 +161,11 @@ const volRow = t => slider('vol-' + t, 'Volumen', S.p.mix[t].v, 0, 1, .01, 'vol'
 const SHEETS = {
   drums() {
     const p = S.p, l = S.lane, steps = p.drums[l].steps, rolls = ['hat', 'open', 'perc'].includes(l);
-    const br = [[1, 'Normal'], [2, 'Suave']].concat(rolls ? [[3, 'Roll ×2'], [4, 'Roll ×3'], [5, 'Roll ×4']] : []);
+    const br = [[1, 'Normal'], [2, 'Suave']].concat(rolls ? [[3, 'Roll ×2'], [4, 'Roll ×3'], [5, 'Roll ×4'], [6, 'Tresillo']] : []);
     if (!br.some(b => b[0] === S.brush.drum)) S.brush.drum = 1;
     return head('Batería', 'Cada fila es un tiempo del compás') +
       `<div class="tabs">${LANES.map(x => `<button class="tab ${x === l ? 'on' : ''}" style="--c:var(--${x})" data-act="lane" data-l="${x}"><i></i>${LANE_NAMES[x]}</button>`).join('')}</div>
-      <div class="pads" style="--c:var(--${l})">${steps.map((v, i) => `<button class="pad ${i % 4 === 0 ? 'beat' : ''} ${v === 1 || v >= 3 ? 'on' : ''} ${v === 2 ? 'soft' : ''}" data-act="pad" data-i="${i}" aria-label="Paso ${i + 1}"><span class="n">${i + 1}</span>${v >= 3 ? `<span class="roll">${'<u></u>'.repeat(v - 1)}</span>` : ''}</button>`).join('')}</div>
+      <div class="pads" style="--c:var(--${l})">${steps.map((v, i) => `<button class="pad ${i % 4 === 0 ? 'beat' : ''} ${v === 1 || v >= 3 ? 'on' : ''} ${v === 2 ? 'soft' : ''}" data-act="pad" data-i="${i}" aria-label="Paso ${i + 1}"><span class="n">${i + 1}</span>${v >= 3 ? `<span class="roll">${'<u></u>'.repeat(M.hitsOf(v))}</span>` : ''}</button>`).join('')}</div>
       <div class="lbl">Pincel</div><div class="brush">${br.map(([v, n]) => `<button class="${S.brush.drum === v ? 'on' : ''}" data-act="brush" data-k="drum" data-v="${v}">${n}</button>`).join('')}</div>
       <div class="lbl">Sonido</div>${sndRow(l)}${volRow(l)}
       <div class="row" style="margin-top:6px"><button class="btn wide" data-act="roll" data-t="${l}">${I.dice}Otro patrón</button><button class="btn" data-act="clear" data-t="${l}">${I.trash}Vaciar</button></div>`;
@@ -191,7 +204,7 @@ const SHEETS = {
       <div class="lbl">Sonido</div>${sndRow('mel')}${volRow('mel')}`;
   },
   pick() {
-    const t = S.pick, g = G[S.p.genre], cur = ref(t);
+    const t = S.pick, g = M.cfg(S.p), cur = ref(t);
     const rec = LANES.includes(t) ? g.kit[t] : t === 'bass' ? g.bass : t === 'chords' ? g.chordInst : g.melInst;
     const lib = LANES.includes(t) ? DRUMS[t] : t === 'bass' ? BASS : INST;
     const item = id => { const s = lib[id]; if (!s) return ''; const on = !cur.p && cur.id === id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${id}"><b>${esc(s.n)}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; };
@@ -204,7 +217,7 @@ const SHEETS = {
       if (mine.length) html += `<div class="list">${mine.slice(0, cap).map(m => { const on = !cur.p && cur.id === m.id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${esc(m.id)}"><b>${esc(m.n)}${t === 'bass' || c === 'inst' ? `<small>Nota ${noteLbl(m)} · se afina sola</small>` : ''}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; }).join('')}</div>`;
       html += `<div class="row" style="margin-top:8px"><button class="btn wide" data-act="openlib" data-c="${c}">${I.wave}${mine.length > cap ? `Ver los ${mine.length}` : mine.length ? 'Gestionar e importar' : c === 'inst' ? 'Convertir un sonido en instrumento (nota, chop de voz…)' : 'Importar mis sonidos (kits, 808…)'}</button></div>`;
     }
-    html += `<div class="grp">Recomendados para ${g.name}</div><div class="list">${rec.map(item).join('')}</div>`;
+    html += `<div class="grp">Recomendados para ${esc(genreLbl(S.p))}</div><div class="list">${rec.map(item).join('')}</div>`;
     if (t === 'chords' || t === 'mel') html += INST_GROUPS.map(([n, ids]) => { const r = ids.filter(i => !rec.includes(i)); return r.length ? `<div class="grp">${n}</div><div class="list">${r.map(item).join('')}</div>` : ''; }).join('');
     else {
       const r = Object.keys(lib).filter(i => !rec.includes(i) && !lib[i].old), o = Object.keys(lib).filter(i => !rec.includes(i) && lib[i].old);
@@ -227,6 +240,8 @@ const SHEETS = {
       <div class="row"><button class="btn wide" data-act="tap">Marcar tempo con toques</button></div>
       ${slider('swing-r', 'Swing', p.swing, .5, .7, .01, 'swing', '', Math.round((p.swing - .5) / .2 * 100) + '%')}
       <div class="toggle"><b>Fills y transiciones<small>Redobles, rolls, riser e impactos</small></b><button class="sw ${p.fills ? 'on' : ''}" data-act="fills" aria-label="Fills"></button></div>
+      <div class="toggle"><b>Variaciones<small>El 2º y 4º compás cambian: rolls, tresillos, fills y 808 que desliza</small></b><button class="sw ${p.vary ? 'on' : ''}" data-act="varytog" aria-label="Variaciones"></button></div>
+      <div class="toggle"><b>Groove humano<small>Cada pista con su desfase y acentos, como un batería real</small></b><button class="sw ${p.hum ? 'on' : ''}" data-act="humtog" aria-label="Groove humano"></button></div>
       ${slider('vin-r', 'Vinilo', p.vinyl, 0, 1, .01, 'vinyl', '', Math.round(p.vinyl * 100))}`;
   },
   mix() {
@@ -248,6 +263,8 @@ const SHEETS = {
       ${p.song.length ? `<div class="lbl">Sección ${sel + 1}</div><div class="legend">${SECTION_ORDER.map(k => `<button class="sec-${k}" style="${p.song[sel].t === k ? 'outline:2px solid var(--ink);outline-offset:2px' : ''}" data-act="sectype" data-k="${k}">${SECTION[k].n}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px">${[4, 8, 16].map(b => `<button class="btn ${p.song[sel].b === b ? 'pri' : ''}" data-act="secbars" data-b="${b}">${b}</button>`).join('')}<button class="btn" data-act="secmove" data-d="-1" aria-label="Mover a la izquierda">${I.left}</button><button class="btn" data-act="secmove" data-d="1" aria-label="Mover a la derecha">${I.right}</button><button class="btn" data-act="secdel" aria-label="Borrar sección">${I.trash}</button></div>` : ''}
       <div class="row" style="margin-top:10px"><button class="btn wide" data-act="secadd">${I.plus}Añadir sección</button><button class="btn pri wide" data-act="playsong">${I.play}Escuchar</button></div>
+      <div class="toggle" style="margin-top:8px"><b>Arreglo de productor<small>Verso más limpio para la voz, parón antes del estribillo y corte del 808</small></b><button class="sw ${p.arr ? 'on' : ''}" data-act="arrtog" aria-label="Arreglo de productor"></button></div>
+      ${p.arr ? `<div class="lbl">Parón antes del estribillo</div><div class="brush">${[[2, '½ tiempo'], [4, '1 tiempo'], [8, '2 tiempos'], [16, '1 compás']].map(([v, n]) => `<button class="${p.arr.drop === v ? 'on' : ''}" data-act="arrdrop" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
       <p class="note">Intro y outro con filtro que abre y cierra; el verso deja hueco a la voz; antes de cada estribillo hay subida, corte y golpe.</p>`;
   },
   export() {
@@ -314,7 +331,7 @@ function drawRoll(now) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = 64 * CW, H = ROWS * RH; c.fillStyle = '#0b0c0e'; c.fillRect(0, 0, W, H);
   for (let b = 0; b < 4; b++) { // tonos del acorde de cada compás
-    const { d, x } = p.prog[b], cs = new Set([d, d + 2, d + 4].concat(x === '7' || x === '9' ? [d + 6] : []).map(v => v % 7));
+    const { d, x } = p.prog[b], cs = new Set([d, d + 2, d + 4].concat(x === '7' || x === '9' || x === '11' ? [d + 6] : []).map(v => v % 7));
     for (let r = 0; r < ROWS; r++) {
       const y = (ROWS - 1 - r) * RH;
       c.fillStyle = cs.has(r % 7) ? 'rgba(127,232,214,.07)' : (b % 2 ? '#101215' : '#0d0f12');
@@ -370,7 +387,7 @@ function drawCore(cv, p, pos, home) {
     const dot = (s, size, a = 1) => { const x = cx + Math.cos(ang(s)) * r, y = cx + Math.sin(ang(s)) * r; c.globalAlpha = (off ? .18 : 1) * a; c.fillStyle = col; c.beginPath(); c.arc(x, y, size, 0, 7); c.fill(); };
     if (LANES.includes(t)) p.drums[t].steps.forEach((v, s) => {
       if (!v) return; const hot = s === sp;
-      if (v >= 3) { for (let k = 0; k < v - 1; k++) dot(s + k / (v - 1) * .8, gap * .14 * (hot ? 1.6 : 1)); }
+      if (v >= 3) { const h = M.hitsOf(v); for (let k = 0; k < h; k++) dot(s + k / h * (v === 6 ? 1.7 : .8), gap * .14 * (hot ? 1.6 : 1)); }
       else dot(s, gap * (v === 2 ? .17 : .27) * (hot ? 1.7 : 1), hot ? 1 : .85);
     });
     else if (t === 'bass') p.bass.steps.forEach((n, s) => { if (n) dot(s, gap * .27 * (s === sp ? 1.7 : 1), s === sp ? 1 : .85); });
@@ -427,10 +444,54 @@ function onStep(k) {
   const sub = $('#sub');
   if (sub) {
     if (k >= 0 && E.mode === 'song') { const sec = M.sectionAt(S.p, bar, 'song'); if (sec) sub.textContent = `${SECTION[sec.t].n} · compás ${bar - sec.start + 1}/${sec.b}`; }
-    else sub.textContent = `${G[S.p.genre].name} · ${keyName(S.p)} · ${S.p.bpm} BPM`;
+    else sub.textContent = subLine(S.p);
   }
   if (S.sheet === 'song' && k >= 0) { const sec = M.sectionAt(S.p, bar, 'song'); document.querySelectorAll('.blk').forEach((b, i) => b.classList.toggle('now', E.mode === 'song' ? sec && i === sec.i : i === S.secSel)); }
 }
+
+// ── Historial por pista: desliza ← para otra idea, → para volver a la anterior ──
+const laneSnap = (p, t) => JSON.stringify(LANES.includes(t) ? [p.drums[t].steps, p.vmap && p.vmap[t]] : t === 'bass' ? [p.bass.steps, p.vmap && p.vmap.bass] : t === 'chords' ? [p.prog, p.chords.style] : [p.mel.notes]);
+function laneLoad(p, t, j) {
+  const v = JSON.parse(j);
+  if (LANES.includes(t) || t === 'bass') { (t === 'bass' ? p.bass : p.drums[t]).steps = v[0]; if (p.vmap) { if (v[1]) p.vmap[t] = v[1]; else delete p.vmap[t]; } }
+  else if (t === 'chords') { p.prog = v[0]; p.chords.style = v[1]; }
+  else p.mel.notes = v[0];
+}
+function rollLane(p, t) { if (LANES.includes(t)) M.rollDrum(p, t, true); else if (t === 'bass') M.rollBass(p, true); else if (t === 'chords') M.rollProg(p); else M.rollMel(p, true); }
+function laneNav(t, dir) {
+  const h = S.hist[t] = S.hist[t] || { list: [], i: -1 }, cur = laneSnap(S.p, t);
+  if (h.list[h.i] !== cur) { h.list = h.list.slice(0, h.i + 1); h.list.push(cur); h.i = h.list.length - 1; }
+  if (dir < 0) {
+    if (h.i <= 0) { toast('Es la primera idea de esta pista'); return; }
+    h.i--; S.anim = { t, d: 'r' }; edit(p => laneLoad(p, t, h.list[h.i]), true);
+  } else if (h.i < h.list.length - 1) { h.i++; S.anim = { t, d: 'l' }; edit(p => laneLoad(p, t, h.list[h.i]), true); }
+  else {
+    S.anim = { t, d: 'l' }; edit(p => rollLane(p, t), true);
+    h.list.push(laneSnap(S.p, t)); h.i++; if (h.list.length > 30) { h.list.shift(); h.i--; }
+  }
+  haptic();
+  let hint = ''; try { if (!localStorage.getItem(KEY + '.swipe')) { hint = ' · desliza la pista → para volver'; if (h.i >= 2) localStorage.setItem(KEY + '.swipe', '1'); } } catch (e) { }
+  toast(`${LANE_NAMES[t]} · idea ${h.i + 1} de ${h.list.length}${hint}`);
+}
+let sw0 = null;
+document.addEventListener('pointerdown', e => { const m = e.target.closest && e.target.closest('.lane-main'); sw0 = m ? { x: e.clientX, y: e.clientY, el: m, t: m.dataset.t, id: e.pointerId, on: false } : null; }, { passive: true });
+document.addEventListener('pointermove', e => {
+  if (!sw0 || e.pointerId !== sw0.id) return;
+  const dx = e.clientX - sw0.x, dy = e.clientY - sw0.y;
+  if (!sw0.on && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { sw0 = null; return; }
+  if (!sw0.on && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) sw0.on = true;
+  if (sw0.on) { sw0.el.style.transform = `translateX(${Math.max(-90, Math.min(90, dx * .5))}px)`; sw0.el.style.opacity = 1 - Math.min(.5, Math.abs(dx) / 300); }
+}, { passive: true });
+document.addEventListener('pointerup', e => {
+  if (!sw0 || e.pointerId !== sw0.id) return;
+  const s = sw0, dx = e.clientX - s.x; sw0 = null;
+  if (!s.on) return;
+  s.el.style.transform = s.el.style.opacity = ''; S.swipeT = Date.now();
+  if (Math.abs(dx) > 56) laneNav(s.t, dx < 0 ? 1 : -1);
+});
+document.addEventListener('pointercancel', () => { if (sw0 && sw0.on) sw0.el.style.transform = sw0.el.style.opacity = ''; sw0 = null; });
+const unvar = (p, t, i) => { const m = p.vmap && p.vmap[t]; if (!m) return; for (const b in m) { m[b] = m[b].filter(o => o[0] !== i); if (!m[b].length) delete m[b]; } };
+const fresh = () => { S.gen = { t: Date.now(), dirty: false }; };
 
 // ── Transporte ──
 function play(fromSong) {
@@ -467,24 +528,45 @@ async function doExport() {
       await new Promise(r => setTimeout(r, 0));
     }
     if (ex.midi) files.push(new File([midi(p, mode)], base + '.mid', { type: 'audio/midi' }));
-    ex.files = files; toast('Listo: toca Compartir');
+    ex.files = files; toast('Listo: toca Compartir'); TS.kept(p);
   } catch (e) { console.error(e); toast('No se pudo exportar: ' + (e.message || e)); }
   ex.busy = false; if (S.sheet === 'export') renderSheet();
 }
 
 // ── Acciones ──
 const A = {
-  async new(el) { E.unlock(); haptic(); if (E.playing) E.stop(); S.mode = 'loop'; open(M.newProject(el.dataset.g)); await E.ready(S.p); E.play(S.p, 'loop'); renderPlay(); saveNow(); },
+  async new(el) {
+    E.unlock(); haptic(); if (E.playing) E.stop(); S.mode = 'loop'; open(M.newProject(el.dataset.g)); fresh(); await E.ready(S.p); E.play(S.p, 'loop'); renderPlay(); saveNow();
+    try { if (!localStorage.getItem(KEY + '.tip3')) { localStorage.setItem(KEY + '.tip3', '1'); setTimeout(() => toast('Consejo: desliza una pista ← para otra idea y → para volver'), 2600); } } catch (e) { }
+  },
   resume(el) { const x = loadAll().find(p => p.id === el.dataset.id); if (x) { E.unlock(); open(x); } },
   home() { if (E.playing) E.stop(); saveNow(); closeSheet(); $('#studio').hidden = true; $('#home').hidden = false; renderHome(); },
   play() { play(); haptic(); },
   mode(el) { S.mode = el.dataset.m; const was = E.playing; if (was) E.stop(); renderStudio(); if (was) { E.play(S.p, S.mode); renderPlay(); } },
   playsong() { S.mode = 'song'; if (E.playing) E.stop(); E.play(S.p, 'song'); closeSheet(); renderStudio(); renderPlay(); },
-  roll(el) {
-    const t = el.dataset.t; haptic();
-    edit(p => { if (LANES.includes(t)) M.rollDrum(p, t, true); else if (t === 'bass') M.rollBass(p, true); else if (t === 'chords') M.rollProg(p); else M.rollMel(p, true); }, true);
+  roll(el) { laneNav(el.dataset.t, 1); },
+  rollall() {
+    const g0 = S.gen; if (g0 && !g0.dirty && Date.now() - g0.t < 12000 && !S.p.liked) TS.reject(S.p); // descartada en segundos: aprende
+    edit(p => { M.rollAll(p); p.liked = false; }, true); fresh(); S.hist = {}; haptic(); toast('Idea nueva: ' + S.p.name);
   },
-  rollall() { edit(p => M.rollAll(p), true); haptic(); toast('Idea nueva: ' + S.p.name); },
+  like() {
+    const p = S.p; p.liked = !p.liked; haptic();
+    if (p.liked) { TS.like(p); toast('Anotado: las próximas ideas irán más por aquí'); } else { TS.unlike(p); toast('Quitado'); }
+    save(); renderStudio(); if (p.liked) { const h = $('.heart'); if (h) h.classList.add('pop'); }
+  },
+  sub(el) {
+    const id = el.dataset.s; if (id === S.p.sub) return;
+    E.unlock(); haptic(); edit(p => M.setSub(p, id), true); fresh(); S.hist = {}; E.ready(S.p);
+    toast(`Vibe: ${genreLbl(S.p)} · ${S.p.bpm} BPM`);
+  },
+  steer(el) {
+    const k = el.dataset.k, n = { dark: 'Más oscuro', energy: 'Más energía', simple: 'Más simple', dirty: 'Más sucio' }[k]; let m = '';
+    edit(p => { m = M.steer(p, k); }, true); haptic(); toast(n + (m ? ': ' + m : ''));
+  },
+  varytog() { edit(p => { p.vary = !p.vary; if (p.vary && (!p.vmap || !Object.keys(p.vmap).length)) M.rollVarAll(p); }); },
+  humtog() { edit(p => { p.hum = !p.hum; }); },
+  arrtog() { edit(p => { p.arr = p.arr ? null : { drop: 4, stop: true }; }); },
+  arrdrop(el) { edit(p => { p.arr.drop = +el.dataset.v; }); },
   mute(el) { const t = el.dataset.t; S.p.mix[t].m = !S.p.mix[t].m; after(); },
   solo(el) { const t = el.dataset.t; S.p.mix[t].s = !S.p.mix[t].s; after(); },
   undo() { undo(); },
@@ -495,16 +577,16 @@ const A = {
   brush(el) { const k = el.dataset.k, v = el.dataset.v; S.brush[k] = v === 'g' ? 'g' : +v; renderSheet(); },
   pad(el) {
     const i = +el.dataset.i, l = S.lane, cur = S.p.drums[l].steps[i], b = S.brush.drum, nv = cur === b ? 0 : b;
-    edit(p => { p.drums[l].steps[i] = nv; }); haptic();
+    edit(p => { p.drums[l].steps[i] = nv; unvar(p, l, i); }); haptic();
     if (nv && !E.playing) E.previewDrum(l, nv);
   },
   bpad(el) {
     const i = +el.dataset.i, b = S.brush.bass, cur = S.p.bass.steps[i];
-    if (b === 'g') { if (!cur) { toast('Pon antes una nota en ese paso'); return; } edit(p => { p.bass.steps[i].s = !cur.s; }); haptic(); return; }
-    edit(p => { p.bass.steps[i] = cur && cur.r === b ? 0 : { r: b, s: cur ? cur.s : false }; }); haptic();
+    if (b === 'g') { if (!cur) { toast('Pon antes una nota en ese paso'); return; } edit(p => { p.bass.steps[i].s = !cur.s; unvar(p, 'bass', i); }); haptic(); return; }
+    edit(p => { p.bass.steps[i] = cur && cur.r === b ? 0 : { r: b, s: cur ? cur.s : false }; unvar(p, 'bass', i); }); haptic();
     if (!E.playing && !(cur && cur.r === b)) E.previewBass(M.bassMidi(S.p, 0, b));
   },
-  clear(el) { const t = el.dataset.t; edit(p => { if (LANES.includes(t)) p.drums[t].steps = Array(16).fill(0); else if (t === 'bass') p.bass.steps = Array(16).fill(0); else p.mel.notes = []; }); },
+  clear(el) { const t = el.dataset.t; edit(p => { if (p.vmap) delete p.vmap[t]; if (LANES.includes(t)) p.drums[t].steps = Array(16).fill(0); else if (t === 'bass') p.bass.steps = Array(16).fill(0); else p.mel.notes = []; }); },
   pick(el) { S.pick = el.dataset.t; openSheet('pick'); },
   async setsnd(el) { const t = S.pick, id = el.dataset.id; E.unlock(); if (id.startsWith('u:')) await E.loadUser(id); edit(p => setRef(p, t, { id }), true); await E.ready(S.p); preview(t); },
   lib() { S.libBack = null; S.impRes = null; openSheet('lib'); },
@@ -581,13 +663,14 @@ const SL = {
   },
   bpmr(el, v) { S.p.bpm = Math.round(v); const n = $('#bpmn'); if (n) n.firstChild.textContent = S.p.bpm; E.mix(S.p); return S.p.bpm; },
   swing(el, v) { S.p.swing = v; return Math.round((v - .5) / .2 * 100) + '%'; },
-  vinyl(el, v) { S.p.vinyl = v; return Math.round(v * 100); },
+  vinyl(el, v) { S.p.vinyl = v; E.mix(S.p); return Math.round(v * 100); },
 };
 
 // ── Eventos ──
 ['touchend', 'click', 'pointerup'].forEach(ev => document.addEventListener(ev, () => { if (E.ctx && E.ctx.state !== 'running') E.unlock(); }, { capture: true, passive: true }));
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'INPUT') return;
+  if (Date.now() - S.swipeT < 450 && el.classList.contains('lane-main')) return; // fue un deslizamiento, no un toque
   const f = A[el.dataset.act]; if (f) { e.preventDefault(); f(el); }
 });
 document.addEventListener('input', e => {

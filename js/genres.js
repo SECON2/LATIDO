@@ -161,6 +161,64 @@ export const GENRES = [
     send: { snare: .16, perc: .2, chords: .24, mel: .3 }, duck: .2,
   },
 ];
+
+// ── Subestilos («vibes»): cada uno decide sonidos, escala, tempo, groove y mezcla a la vez ──
+// Solo sobrescriben lo que cambian respecto al género. groove = desplazamiento en ms por pista (+ = detrás del tiempo) y jit = humanización.
+const SUBS = {
+  reggaeton: [
+    { id: 'clasico', n: 'Clásico', groove: { perc: -3, jit: 2 } },
+    { id: 'romantico', n: 'Romántico', bpm: [84, 92], scales: [['minor', .5], ['dorian', .3], ['major', .2]], bass: ['b2_limpio', 'b2_sub', 'b2_bounce'],
+      chordInst: ['piano', 'acustica', 'nylon', 'pad_ana', 'rhodes', 'arpa'], melInst: ['nylon', 'flauta2', 'kalimba', 'piano', 'pizz', 'arpa', 'acustica'],
+      chordStyle: ['tresillo', 'strum', 'pad'], ext: ['9', '9', '7', 't'], mel: { dens: .42 }, groove: { snare: 4, perc: -2, jit: 3 },
+      prog: [[0, 5, 2, 6], [0, 3, 5, 4], [5, 3, 0, 4], [0, 5, 3, 4], [3, 4, 2, 5], [0, 2, 5, 4]] },
+    { id: 'perreo', n: 'Perreo', bpm: [96, 104], scales: [['minor', .6], ['phrygian', .4]], bass: ['b2_sucio', 'b2_quemado', 'b2_knock'],
+      kit: { perc: ['p2_timbal', 'p2_cencerro', 'p2_guiro', 'p2_bongo'], kick: ['k2_perreo', 'k2_golpe'] },
+      chordInst: ['moog', 'supersaw', 'pluck', 'sierra', 'pad_osc'], melInst: ['moog', 'lead', 'rage', 'pluck', 'pluck_vidrio'],
+      chordStyle: ['perreo', 'stabs'], ext: ['t'], mel: { dens: .55 }, groove: { perc: -4, jit: 1.5 },
+      drums: { hat: ['x-xxx-x-x-xxx-x-', 'xxxxxxxxxxxxxxxx', 'x-x-x-x-x-x-x-x-'], perc: ['x-o---o-x-o---o-', '----x--x----x--x', '-------x-------x'] } },
+  ],
+  trap: [
+    { id: 'oscuro', n: 'Oscuro', bpm: [136, 148], scales: [['harmonicMinor', .5], ['phrygian', .5]], bass: ['b2_grave', 'b2_sucio', 'b2_quemado'],
+      chordInst: ['cuerdas_osc', 'organo', 'coro', 'pad_osc'], melInst: ['campanas', 'glock', 'piano', 'pizz', 'flauta2'], ext: ['t'], groove: { jit: 1.2 } },
+    { id: 'melodico', n: 'Melódico', bpm: [132, 146], scales: [['minor', .7], ['dorian', .3]], bass: ['b2_limpio', 'b2_sucio', 'b2_knock'],
+      chordInst: ['piano', 'cuerdas2', 'pad_ana', 'electrica', 'acustica'], melInst: ['piano', 'pizz', 'flauta2', 'arpa', 'vibra', 'kalimba', 'electrica'],
+      ext: ['7', 't', '9'], mel: { dens: .45 }, groove: { jit: 1.5 },
+      prog: [[0, 5, 3, 4], [0, 3, 5, 4], [5, 3, 0, 4], [0, 5, 2, 6], [0, 6, 5, 5], [3, 4, 0, 0]] },
+    { id: 'rage', n: 'Rage', bpm: [148, 162], scales: [['minor', .5], ['phrygian', .3], ['harmonicMinor', .2]], bass: ['b2_rage', 'b2_quemado', 'b2_sucio'],
+      kit: { kick: ['k2_trap', 'k2_golpe'] }, chordInst: ['supersaw', 'pad_ana', 'sierra'], melInst: ['rage', 'supersaw', 'lead', 'sierra'],
+      chordStyle: ['half', 'pad'], ext: ['t'], mel: { dens: .5, lens: [1, 2, 2, 3] }, groove: { jit: 1 }, roll: 1.6 },
+  ],
+  rnb: [
+    { id: 'neo', n: 'Neo soul', swing: .6, scales: [['dorian', .6], ['major', .4]], ext: ['9', '9', '11', '7'],
+      chordInst: ['rhodes', 'rhodes_seda', 'keys_fm', 'electrica'], melInst: ['rhodes', 'electrica', 'vibra', 'saxo', 'flauta2'], chordStyle: ['rnb', 'keys'],
+      groove: { snare: 11, hat: 5, perc: 4, jit: 4 } },
+    { id: 'alt', n: 'Alternativo', bpm: [62, 76], swing: .53, scales: [['minor', .6], ['dorian', .4]], ext: ['7', '9', '11'], bass: ['b2_sub', 'b2_grave', 'b2_cinta'],
+      chordInst: ['pad_ana', 'piano_osc', 'electrica', 'cuerdas2'], melInst: ['kalimba', 'vibra', 'arpa', 'electrica', 'pluck_vidrio', 'piano'], chordStyle: ['pad', 'keys'],
+      groove: { snare: 7, hat: 3, jit: 3 } },
+  ],
+  boombap: [
+    { id: 'clasico', n: 'Clásico', groove: { snare: 9, hat: 5, jit: 5 } },
+    { id: 'lofi', n: 'Lo-fi', bpm: [72, 86], swing: .6, vinyl: .7, scales: [['dorian', .5], ['minor', .3], ['major', .2]], ext: ['7', '9', '9'],
+      chordInst: ['piano_lofi', 'rhodes', 'keys_fm', 'vibra', 'electrica'], melInst: ['piano_lofi', 'kalimba', 'vibra', 'flauta2', 'arpa', 'electrica'],
+      groove: { snare: 12, hat: 7, perc: 5, jit: 6 } },
+  ],
+  drill: [
+    { id: 'uk', n: 'UK', bass: ['b2_drill', 'b2_reese'], slide: .5, scales: [['harmonicMinor', .5], ['phrygian', .3], ['minor', .2]],
+      chordInst: ['cuerdas_osc', 'stac', 'coro', 'piano_osc'], melInst: ['piano', 'stac', 'pizz', 'campanas'], groove: { snare: 4, jit: 2 }, roll: 1.3 },
+    { id: 'ny', n: 'NY', bass: ['b2_sucio', 'b2_quemado', 'b2_drill'], slide: .3, chordInst: ['coro', 'cuerdas_osc', 'organo'],
+      melInst: ['piano', 'glock', 'campanas', 'flauta2', 'stac'], groove: { snare: 3, jit: 2 } },
+  ],
+  detroit: [
+    { id: 'clasico', n: 'Clásico', groove: { jit: 2 } },
+    { id: 'oscuro', n: 'Oscuro', scales: [['phrygian', .5], ['harmonicMinor', .5]], melInst: ['piano_osc', 'campanas', 'glock', 'supersaw'], chordInst: ['pad_osc', 'organo', 'piano_osc'], groove: { jit: 1.5 } },
+  ],
+  urbano: [
+    { id: 'latino', n: 'Trap latino', groove: { perc: -3, jit: 2 } },
+    { id: 'melodico', n: 'Melódico', scales: [['minor', .6], ['dorian', .4]], ext: ['t', '9', '7'],
+      chordInst: ['acustica', 'nylon', 'piano', 'pad_ana', 'electrica'], melInst: ['nylon', 'acustica', 'flauta2', 'kalimba', 'pizz', 'arpa'], groove: { perc: -2, jit: 2.5 } },
+  ],
+};
+for (const g of GENRES) g.subs = SUBS[g.id] || [{ id: 'clasico', n: 'Clásico' }];
 export const G = Object.fromEntries(GENRES.map(g => [g.id, g]));
 
 // Ritmos de acordes: [paso, duración, velocidad]
