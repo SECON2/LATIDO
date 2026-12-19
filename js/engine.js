@@ -181,7 +181,7 @@ export class Engine {
 
   // Debe llamarse dentro de un gesto del usuario (toque)
   unlock() {
-    try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) { }
+    try { if (navigator.audioSession && !this.micOn && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) { }
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'interactive' });
@@ -695,6 +695,17 @@ export class Engine {
     const t = this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0);
     let cur = null; for (const e of this.q) { if (e.t <= t) cur = e; else break; }
     return cur ? cur.k + (t - cur.t) / this.R.sd : null;
+  }
+  // paso (con decimales) que sonaba en el instante t del contexto (t ya corregido de latencias)
+  posAt(t) {
+    if (!this.playing || !this.q.length) return null;
+    let cur = this.q[0]; for (const e of this.q) { if (e.t <= t) cur = e; else break; }
+    return cur.k + (t - cur.t) / this.R.sd;
+  }
+  // micro: la sesión de audio de iOS pasa a «grabar y reproducir» y vuelve a «reproducir» al terminar
+  micSession(on) {
+    this.micOn = on;
+    try { if (navigator.audioSession) navigator.audioSession.type = on ? 'play-and-record' : 'playback'; } catch (e) { }
   }
   previewBass(midi) { const R = this.previewR(); this.bass(R, { midi, glides: [], len: 8 }, this.ctx.currentTime + .02); }
 

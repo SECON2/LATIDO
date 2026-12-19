@@ -33,10 +33,16 @@ Es una web app instalable (PWA): funciona a pantalla completa y sin conexión un
 - **Favoritos ★** en cada lista de sonidos, **versiones** de cada beat (hasta 10), deshacer y rehacer.
 - **Copia de seguridad:** un ZIP con todos tus beats, versiones, gustos y sonidos propios; se restaura igual.
 - **Descargar todos los sonidos** para trabajar sin conexión desde el primer momento.
+- **Tararear → melodía:** canta o tararea 4 compases encima del beat y se convierten en notas: detecta el tono
+  en directo, corrige la afinación, la octava y hasta la tonalidad si cantas en otra, y mide tu retraso al cantar
+  (también con auriculares Bluetooth) para encajar cada nota en la rejilla.
+- **MP3 320 kbps** con título, BPM y tono en las etiquetas, para mandarlo por WhatsApp o a un artista.
+- **Vídeo vertical 9:16** animado (Reels, TikTok, estados): el loop dos veces o, en canción, la subida y el
+  primer estribillo, con espectro, bombo que late, acorde que suena y rejilla de la batería.
 
 ## Técnica
 
-Web Audio API sin librerías. Las baterías, la percusión, los 808 y los FX de transición son muestras
+Web Audio API sin librerías (salvo el codificador MP3). Las baterías, la percusión, los 808 y los FX de transición son muestras
 procesadas como un kit comercial (capas de baterías reales + síntesis, saturación, transitorios y sala),
 con 3–4 variaciones por golpe (round robin), kick afinado al tono del beat y 808 que siguen cada nota.
 Se descargan solo al usarlos y quedan guardados para funcionar sin conexión. Los sonidos sintetizados
@@ -75,3 +81,7 @@ El generador de sonidos está en `tools/build_sounds.py` y `tools/build_inst.py`
   Todas con licencia [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); recortadas, afinadas,
   igualadas y convertidas a MP3. La capa suave del piano es también del Salamander Grand Piano (CC BY 3.0).
 - **Tipografías:** Syne y Manrope, licencia SIL Open Font License 1.1.
+- **Codificador MP3:** [lamejs](https://github.com/zhuker/lamejs) 1.2.1, port a JavaScript de
+  [LAME](https://lame.sourceforge.io), licencia [LGPL 3.0](https://www.gnu.org/licenses/lgpl-3.0.html).
+  Se incluye sin modificar como archivo aparte (`js/vendor/lame.min.js`, aviso en `js/vendor/LAME-LICENSE.txt`)
+  y solo se carga al exportar MP3.

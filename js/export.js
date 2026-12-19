@@ -17,6 +17,17 @@ export function wav(L, R, sr, bits = 24) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
+// MP3 320 kbps (en un worker: no congela la app)
+export function mp3(L, R, sr, tags, onprog) {
+  return new Promise((ok, ko) => {
+    const w = new Worker(new URL('./mp3w.js', import.meta.url));
+    w.onmessage = e => { const d = e.data; if (d.progress != null) onprog && onprog(d.progress); else { w.terminate(); d.done ? ok(d.done) : ko(new Error(d.error || 'MP3')); } };
+    w.onerror = e => { w.terminate(); ko(new Error(e.message || 'MP3')); };
+    const l = L.slice(), r = R.slice();
+    w.postMessage({ L: l, R: r, sr, kbps: 320, tags }, [l.buffer, r.buffer]);
+  });
+}
+
 // ── MIDI ──
 const PPQ = 96, T16 = PPQ / 4;
 const vlq = n => { const b = [n & 127]; while ((n >>= 7)) b.unshift((n & 127) | 128); return b; };

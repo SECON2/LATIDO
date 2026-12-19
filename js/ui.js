@@ -7,10 +7,12 @@ import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, set
 import { makeZip } from './zip.js';
 import { zipEntries } from './unzip.js';
 import { SND } from './snd.js';
-import { wav, midi, share } from './export.js';
+import { wav, midi, share, mp3 } from './export.js';
+import { makeVideo, canVideo, clipRange } from './video.js';
+import { PitchTrack, humNotes, openMic } from './hum.js';
 import * as TS from './taste.js';
 
-const VERSION = '2.8';
+const VERSION = '2.9';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -25,6 +27,7 @@ const I = {
   redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>'),
   star: svg('<path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1-4.5-4.3 6.1-.8z"/>'),
   rec: svg('<circle cx="12" cy="12" r="7"/>', 1),
+  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
   live: svg('<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>'),
   down: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
   back: svg('<path d="m15 18-6-6 6-6"/>'),
@@ -48,7 +51,7 @@ const I = {
   flame: svg('<path d="M12 22c3.9 0 6.8-2.7 6.8-6.4 0-3.4-2.3-5.4-3.8-8.4-.6 1.9-1.6 3-2.9 3.4C12.4 7 11.3 4 8.8 2c.1 4-3.6 6.4-3.6 11.5C5.2 18.8 8.1 22 12 22z"/>'),
 };
 
-const S = { melTab: 'edit', quant: 1, rec: false, dl: null, hist: {}, anim: null, swipeT: 0, gen: null, libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
+const S = { melTab: 'edit', quant: 1, rec: false, dl: null, hist: {}, anim: null, swipeT: 0, gen: null, libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, mp3: false, stems: false, midi: true, video: false, files: null, busy: false, vid: false }, del: null, taps: [] };
 
 // ── utilidades ──
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -62,7 +65,8 @@ const ref = t => LANES.includes(t) ? S.p.drums[t].sound : t === 'bass' ? S.p.bas
 const setRef = (p, t, r) => { if (LANES.includes(t)) p.drums[t].sound = r; else if (t === 'bass') p.bass.sound = r; else p[t].sound = r; };
 const sndName = t => M.sound(t, ref(t)).n;
 const anySolo = () => TR.some(t => S.p.mix[t].s);
-const fmtTime = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+const fmtTime = s => { const r = Math.round(s); return Math.floor(r / 60) + ':' + String(r % 60).padStart(2, '0'); };
+const vidSecs = (p, mode) => { const c = clipRange(p, mode), sd = 60 / p.bpm / 4; return mode === 'loop' ? 128 * sd : (c.k1 - c.k0) * sd + (c.end ? 2.2 : .5); };
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 const roman = (p, d) => { const c = M.chordInfo({ ...p, prog: [{ d, x: 't' }] }, 0); const r = ROMAN[d]; return c.q === 'm' ? r.toLowerCase() : r; };
 
@@ -167,7 +171,7 @@ function renderStudio() {
 
 // ── HOJAS ──
 function openSheet(s) { S.sheet = s; $('#sheet').hidden = false; renderSheet(true); }
-function closeSheet() { S.sheet = null; S.del = null; $('#sheet').hidden = true; $('#sheet-body').innerHTML = ''; }
+function closeSheet() { if (HUM) humFinish(HUM.phase !== 'rec'); S.sheet = null; S.del = null; $('#sheet').hidden = true; $('#sheet-body').innerHTML = ''; }
 function head(title, sub, back) {
   return `<div class="sh-head">${back ? `<button class="ib" data-act="sheet" data-s="${back}" aria-label="Volver">${I.back}</button>` : ''}<h2>${title}${sub ? `<small>${sub}</small>` : ''}</h2><button class="ib" data-act="close" aria-label="Cerrar">${I.x}</button></div>`;
 }
@@ -225,9 +229,12 @@ const SHEETS = {
         `<canvas id="mini" class="mini" aria-hidden="true"></canvas>
         <div class="kb">${rows.map(r => r.map(k => { const m = M.melMidi(p, k); return `<button data-key="${k}" class="${k % 7 === 0 ? 'tn' : ''}" aria-label="Nota ${M.NOTES[m % 12]}"><b>${M.NOTES[m % 12]}</b><small>${Math.floor(m / 12) - 1}</small></button>`; }).join('')).join('')}</div>
         <div class="row" style="margin-top:10px"><button class="btn ${S.rec ? 'pri' : 'hot'} wide" data-act="melrec">${S.rec ? I.stop + 'Parar grabación' : I.rec + 'Grabar sobre el loop'}</button><button class="btn" data-act="clear" data-t="mel">${I.trash}Vaciar</button></div>
+        <div class="row" style="margin-top:8px"><button id="humbtn" class="btn wide ${HUM ? 'hot' : ''}" data-act="hum">${I.mic}<span id="humlbl">${humLabel()}</span></button></div>
+        ${humTake() ? `<div class="lbl">¿La toma suena desplazada? <span>Muévela una semicorchea</span></div><div class="row"><button class="btn wide" data-act="humnudge" data-d="-1">← Antes</button><button class="btn wide" data-act="humnudge" data-d="1">Después →</button></div>` : ''}
         <div class="lbl">Cuantizar <span>Encaja lo que tocas en la rejilla</span></div><div class="brush">${[[1, '1/16'], [2, '1/8'], [4, '1/4']].map(([v, n]) => `<button class="${S.quant === v ? 'on' : ''}" data-act="quant" data-v="${v}">${n}</button>`).join('')}</div>
         <div class="row" style="margin-top:10px"><button class="btn" data-act="oct" data-t="mel" data-d="-1">Oct −</button><button class="btn" data-act="oct" data-t="mel" data-d="1">Oct +</button></div>
-        <p class="note">Las teclas iluminadas son las notas del acorde que suena. Graba encima del loop: lo nuevo sustituye a lo que había en ese momento.</p>`;
+        <p class="note">Las teclas iluminadas son las notas del acorde que suena. Graba encima del loop: lo nuevo sustituye a lo que había en ese momento.</p>
+        <p class="note">Tararear: canta o tararea 4 compases encima del beat (mejor con auriculares). Empieza en el compás siguiente y la melodía se ajusta sola a la escala, al registro y al ritmo.</p>`;
     }
     return head('Melodía', 'Escala bloqueada: cualquier nota encaja') + tabs +
       `<div class="roll-wrap"><div class="keys" id="mkeys"></div><div class="rollsc" id="mroll"><canvas id="mcv"></canvas></div></div>
@@ -306,15 +313,17 @@ const SHEETS = {
   export() {
     const p = S.p, ex = S.ex, secs = (ex.what === 'song' ? M.songBars(p) * 4 : 16) * 60 / p.bpm;
     const tog = (k, n, d) => `<div class="toggle"><b>${n}<small>${d}</small></b><button class="sw ${ex[k] ? 'on' : ''}" data-act="extog" data-k="${k}" aria-label="${n}"></button></div>`;
-    return head('Exportar', 'WAV 24 bits y MIDI para FL Studio') +
+    return head('Exportar', 'WAV 24 bits, MP3, MIDI y vídeo para redes') +
       `<div class="seg" style="margin-bottom:6px"><button class="${ex.what === 'song' ? 'on' : ''}" data-act="exwhat" data-w="song">Canción · ${fmtTime(secs * (ex.what === 'song' ? 1 : M.songBars(p) / 4))}</button><button class="${ex.what === 'loop' ? 'on' : ''}" data-act="exwhat" data-w="loop">Loop 4 compases</button></div>
       ${tog('mix', 'Mezcla (WAV)', 'El beat masterizado, listo para escuchar o vender')}
+      ${tog('mp3', 'MP3 320 kbps', 'Pesa 5 veces menos: para WhatsApp o mandárselo a un artista')}
       ${tog('stems', 'Stems (WAV por pista)', 'Cada pista por separado, sin master, para mezclar en FL')}
       ${tog('midi', 'MIDI multipista', 'Batería, 808, acordes y melodía para tus VST')}
-      ${ex.busy ? `<div class="lbl">Preparando… <span id="expct">0%</span></div><div class="bar"><i id="exbar"></i></div>` : ''}
+      ${canVideo() ? tog('video', 'Vídeo vertical 9:16', (ex.what === 'song' ? `La subida y el estribillo (${fmtTime(vidSecs(p, 'song'))})` : `El loop dos veces (${fmtTime(vidSecs(p, 'loop'))})`) + ' animados, para Reels, TikTok o estados. Se graba en tiempo real') : ''}
+      ${ex.busy ? `<div class="lbl"><span id="exlbl">${ex.vid ? 'Grabando vídeo… no salgas de la app' : 'Preparando…'}</span> <span id="expct">0%</span></div><div class="bar"><i id="exbar"></i></div>${ex.vid ? '<div id="vprev" class="vprev"></div>' : ''}` : ''}
       ${ex.files ? `<div class="files">${ex.files.map(f => `<div><b>${esc(f.name)}</b><span>${f.size < 1048576 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB'}</span></div>`).join('')}</div>
         <div class="row" style="margin-top:12px"><button class="btn hot wide" data-act="exshare">${I.share}Compartir / Guardar</button></div>` :
-        `<div class="row" style="margin-top:12px"><button class="btn pri wide" data-act="exgo" ${ex.busy || !(ex.mix || ex.stems || ex.midi) ? 'disabled' : ''}>Preparar archivos</button></div>`}
+        `<div class="row" style="margin-top:12px"><button class="btn pri wide" data-act="exgo" ${ex.busy || !(ex.mix || ex.mp3 || ex.stems || ex.midi || ex.video) ? 'disabled' : ''}>Preparar archivos</button></div>`}
       <p class="note">Al compartir: «Guardar en Archivos» o AirDrop a tu ordenador y arrastra a FL Studio. El loop exportado empalma perfecto al repetirlo.</p>`;
   },
   lib() {
@@ -364,6 +373,7 @@ function renderSheet(fresh) {
   b.scrollTop = top;
   if (S.sheet === 'mel' && S.melTab !== 'play') setupRoll(rl);
   if (S.sheet === 'mel' && S.melTab === 'play') drawMini(-1);
+  if (S.sheet === 'export' && S.ex.vcv && $('#vprev')) $('#vprev').appendChild(S.ex.vcv);
   lastStep = -1;
 }
 
@@ -407,8 +417,19 @@ function drawMini(now) {
   for (let b = 0; b < 4; b++) { c.fillStyle = b % 2 ? '#101215' : '#0d0f12'; c.fillRect(b * 16 * sw, 0, 16 * sw, h); }
   if (now >= 0) { c.fillStyle = 'rgba(238,241,244,.14)'; c.fillRect(now * sw, 0, Math.max(2, sw), h); }
   c.fillStyle = '#7fe8d6';
-  for (const n of S.p.mel.notes) { c.globalAlpha = .55 + n.v * .45; c.fillRect(n.t * sw + 1, (ROWS - 1 - n.r) * rh + 1, Math.max(2, n.l * sw - 2), Math.max(2, rh - 2)); }
+  for (const n of S.p.mel.notes) { c.globalAlpha = (HUM ? .2 : .55) + n.v * (HUM ? .1 : .45); c.fillRect(n.t * sw + 1, (ROWS - 1 - n.r) * rh + 1, Math.max(2, n.l * sw - 2), Math.max(2, rh - 2)); }
   c.globalAlpha = 1;
+  if (HUM && HUM.k0 != null) { // lo que vas tarareando, en directo
+    const H = HUM, p = S.p, row = r => M.melMidi(p, r), st = ((H.k0 % 64) + 64) % 64;
+    if (H.oct == null && H.dots.length >= 12) { const ms = H.dots.map(d => d.m).sort((a, b) => a - b); H.oct = 12 * Math.round((row(7) - ms[ms.length >> 1]) / 12); }
+    c.fillStyle = '#ff4a3d';
+    for (const d of H.dots) {
+      let m = d.m + (H.oct || 0); while (m < row(0) - 1) m += 12; while (m > row(ROWS - 1) + 1) m -= 12;
+      let y = 0; for (let r = 0; r < ROWS - 1; r++) if (m >= row(r)) y = r + Math.min(1, (m - row(r)) / Math.max(1, row(r + 1) - row(r)));
+      c.globalAlpha = .5 + .5 * Math.min(1, d.e * 12); c.beginPath(); c.arc(((st + d.s) % 64) * sw, (ROWS - 1 - y + .5) * rh, 2.2, 0, 7); c.fill();
+    }
+    c.globalAlpha = 1;
+  }
 }
 function kbChord(bar) { // ilumina las notas del acorde que suena
   const { d, x } = S.p.prog[((bar % 4) + 4) % 4], cs = new Set([d, d + 2, d + 4].concat(x === '7' || x === '9' || x === '11' ? [d + 6] : []).map(v => v % 7));
@@ -443,6 +464,69 @@ function recStart() {
   if (!E.playing) { E.play(S.p, S.mode === 'live' ? 'loop' : S.mode); renderPlay(); }
 }
 function recStop() { if (!S.rec) return; S.rec = false; S.take = null; renderStudio(); }
+// ── Tararear → melodía ──
+let HUM = null;
+function humLabel() {
+  const H = HUM; if (!H) return 'Tararear una melodía';
+  if (H.phase === 'mic') return 'Abriendo el micro…';
+  const ps = E.pos(); if (H.k0 == null || ps == null) return 'Prepárate…';
+  if (ps < H.k0) return `Prepárate… ${Math.max(1, Math.ceil((H.k0 - ps) / 4))}`;
+  return `Compás ${Math.min(4, Math.floor((ps - H.k0) / 16) + 1)}/4 · toca para terminar`;
+}
+const humTake = () => { const h = S.humTake; return h && h.p === S.p && h.notes.every(n => S.p.mel.notes.includes(n)) ? h : null; };
+function renderHum() { const l = $('#humlbl'), b = $('#humbtn'); if (l) l.textContent = humLabel(); if (b) b.classList.toggle('hot', !!HUM); }
+async function humStart() {
+  if (HUM) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Este navegador no deja usar el micro'); return; }
+  if (S.rec) recStop();
+  E.unlock(); E.micSession(true);
+  const p = S.p, H = HUM = { phase: 'mic', frames: [], dots: [], k0: null, oct: null, stop: null, undo: JSON.stringify(p) };
+  renderHum();
+  try {
+    await E.wlp;
+    H.tr = new PitchTrack(E.ctx.sampleRate);
+    H.lat = (E.ctx.outputLatency || E.ctx.baseLatency || 0) + .015;
+    H.stop = await openMic(E.ctx, (d, t) => humChunk(H, d, t));
+  } catch (e) {
+    console.warn(e); if (HUM === H) HUM = null; E.micSession(false); E.unlock(); renderHum();
+    toast(e && e.name === 'NotAllowedError' ? 'Sin permiso para el micro: actívalo en Ajustes › Apps › Safari › Micrófono' : 'No se pudo abrir el micro');
+    return;
+  }
+  if (HUM !== H) { H.stop(); return; }
+  if (!E.playing) { E.play(p, S.mode === 'live' ? 'loop' : S.mode); renderPlay(); H.k0 = 16; }
+  if (E.g && E.g.tr.mel) E.g.tr.mel.vol.gain.setTargetAtTime(0, E.ctx.currentTime, .03); // la melodía vieja calla mientras tarareas
+  H.phase = 'wait'; renderHum(); haptic();
+}
+function humChunk(H, d, t) {
+  if (HUM !== H || H.phase === 'mic' || !E.playing) return;
+  const fr = H.tr.push(d, t);
+  if (H.k0 == null) { const ps = E.pos(); if (ps == null) return; let k0 = (Math.floor(ps / 16) + 1) * 16; if (k0 - ps < 4) k0 += 16; H.k0 = k0; }
+  for (const f of fr) {
+    const st = E.posAt(f.t - H.lat); if (st == null) continue;
+    const s = st - H.k0; if (s < -.3) continue;
+    if (s >= 63.7) { humFinish(); return; }
+    if (H.phase !== 'rec') { H.phase = 'rec'; haptic(); }
+    H.frames.push({ s, f: f.f, c: f.c, e: f.e });
+    if (f.f > 70 && f.f < 1400 && f.e > .003) H.dots.push({ s, m: 69 + 12 * Math.log2(f.f / 440), e: f.e });
+  }
+}
+function humFinish(cancel) {
+  const H = HUM; if (!H) return; HUM = null;
+  try { H.stop && H.stop(); } catch (e) { }
+  E.micSession(false); E.unlock(); E.mix(S.p);
+  const done = () => { renderHum(); if (S.sheet === 'mel' && S.melTab === 'play') drawMini(-1); };
+  if (cancel || H.k0 == null || !H.frames.length) { done(); if (!cancel) toast('Tararear cancelado'); return; }
+  const p = S.p, st = ((H.k0 % 64) + 64) % 64, len = Math.min(64, Math.ceil(Math.max(...H.frames.map(f => f.s)) + .3));
+  const pcs = new Set(M.SCALES[p.scale].map(x => (x + p.root) % 12));
+  const r = humNotes(H.frames, { len, quant: S.quant, row: i => M.melMidi(p, i), rows: M.MEL_ROWS, pcs, start: st });
+  if (!r.notes.length) { done(); toast('No te he oído bien: acércate al micro o usa auriculares'); return; }
+  S.undo.push(H.undo); if (S.undo.length > 80) S.undo.shift(); S.redo = [];
+  p.mel.notes = p.mel.notes.filter(n => ((n.t - st + 64) % 64) >= len).concat(r.notes).sort((a, b) => a.t - b.t);
+  S.humTake = { p, notes: r.notes };
+  if (S.gen) S.gen.dirty = true;
+  E.setProject(p); save(); renderStudio(); if (S.sheet === 'mel') renderSheet(); done();
+  toast(`Melodía creada: ${r.notes.length} notas${r.shift ? ', pasada a ' + keyName(p) : ''}`);
+}
 // directo
 function startLive() { if (E.playing) E.stop(); S.mode = 'live'; M.liveReset('intro'); E.play(S.p, 'live'); renderPlay(); }
 function liveFinish() {
@@ -545,7 +629,7 @@ function onStep(k) {
   if (S.sheet === 'drums' || S.sheet === 'bass') { const pads = document.querySelectorAll('.pads .pad'); if (k >= 0 && pads[s]) pads[s].classList.add('now'); }
   if (S.sheet === 'chords' && k >= 0) { const c = document.querySelectorAll('.cpad')[bar % 4]; if (c) c.classList.add('now'); }
   if (S.sheet === 'mel' && S.melTab !== 'play') drawRoll(k < 0 ? -1 : (bar % 4) * 16 + s);
-  if (S.sheet === 'mel' && S.melTab === 'play') { drawMini(k < 0 ? -1 : (bar % 4) * 16 + s); if (s <= 0) kbChord(Math.max(0, bar)); }
+  if (S.sheet === 'mel' && S.melTab === 'play') { drawMini(k < 0 ? -1 : (bar % 4) * 16 + s); if (s <= 0) kbChord(Math.max(0, bar)); if (HUM && s % 4 === 0) renderHum(); }
   if (S.sheet === 'live' && s <= 0) { const L = M.LIVE; document.querySelectorAll('.lpad[data-k]').forEach(b => { b.classList.toggle('now', b.dataset.k === L.cur); b.classList.toggle('next', b.dataset.k === L.next); }); }
   const sub = $('#sub');
   if (sub) {
@@ -602,7 +686,7 @@ const fresh = () => { S.gen = { t: Date.now(), dirty: false }; };
 
 // ── Transporte ──
 function play(fromSong) {
-  if (E.playing) { E.stop(); if (S.rec) recStop(); if (M.LIVE.rec) liveFinish(); }
+  if (E.playing) { if (HUM) humFinish(); E.stop(); if (S.rec) recStop(); if (M.LIVE.rec) liveFinish(); }
   else if (S.mode === 'live') startLive();
   else { E.play(S.p, S.mode); }
   renderPlay();
@@ -618,12 +702,13 @@ async function doExport() {
   const p = JSON.parse(JSON.stringify(S.p)), mode = ex.what;
   const base = `${slug(p.name)}_${p.bpm}bpm_${keyShort(p)}${mode === 'loop' ? '_loop' : ''}`;
   const jobs = [];
-  if (ex.mix) jobs.push(null);
+  if (ex.mix || ex.mp3 || ex.video) jobs.push(null);
   if (ex.stems) {
     const has = t => LANES.includes(t) ? p.drums[t].steps.some(Boolean) : t === 'bass' ? p.bass.steps.some(Boolean) : t === 'mel' ? p.mel.notes.length : true;
     TR.filter(t => !p.mix[t].m && has(t)).forEach(t => jobs.push(t));
     if (mode === 'song' || p.vinyl > 0) jobs.push('fx');
   }
+  let mixR = null;
   const files = [], prog = x => { const b = $('#exbar'), t = $('#expct'); if (b) b.style.width = Math.round(x * 100) + '%'; if (t) t.textContent = Math.round(x * 100) + '%'; };
   try {
     if (E.playing) { E.stop(); renderPlay(); }
@@ -632,13 +717,24 @@ async function doExport() {
       prog(i / (jobs.length || 1));
       const r = await E.render(p, mode, { only: only || undefined, progress: x => prog((i + x) / jobs.length) });
       prog((i + .9) / jobs.length);
-      files.push(new File([wav(r.L, r.R, r.sr, 24)], `${base}${only ? '_' + STEM[only] : ''}.wav`, { type: 'audio/wav' }));
+      if (!only) mixR = r;
+      if (only || ex.mix) files.push(new File([wav(r.L, r.R, r.sr, 24)], `${base}${only ? '_' + STEM[only] : ''}.wav`, { type: 'audio/wav' }));
       await new Promise(r => setTimeout(r, 0));
     }
+    if (ex.mp3) files.splice(ex.mix ? 1 : 0, 0, new File([await mp3(mixR.L, mixR.R, mixR.sr, { TIT2: p.name, TBPM: String(p.bpm), TKEY: keyShort(p).replace('s', '#'), TSSE: 'Latido' })], base + '.mp3', { type: 'audio/mpeg' }));
     if (ex.midi) files.push(new File([midi(p, mode)], base + '.mid', { type: 'audio/midi' }));
+    if (ex.video) {
+      ex.vid = true; renderSheet(); prog(0);
+      const v = await makeVideo({
+        ctx: E.ctx, p, mode, L: mixR.L, R: mixR.R, sr: mixR.sr, title: p.name, sub: subLine(p),
+        mount: cv => { ex.vcv = cv; const m = $('#vprev'); if (m) m.appendChild(cv); },
+        onprog: (x, t, d) => { prog(x); const e = $('#expct'); if (e) e.textContent = fmtTime(t) + ' / ' + fmtTime(d); },
+      });
+      files.push(new File([v.blob], `${base}_video.${v.ext}`, { type: v.type }));
+    }
     ex.files = files; toast('Listo: toca Compartir'); TS.kept(p); saveVersion(p, 'Exportado');
   } catch (e) { console.error(e); toast('No se pudo exportar: ' + (e.message || e)); }
-  ex.busy = false; if (S.sheet === 'export') renderSheet();
+  ex.busy = false; ex.vid = false; ex.vcv = null; if (S.sheet === 'export') renderSheet();
 }
 
 // ── Acciones ──
@@ -679,8 +775,15 @@ const A = {
   solo(el) { const t = el.dataset.t; S.p.mix[t].s = !S.p.mix[t].s; after(); },
   undo() { undo(); },
   redo() { redo(); },
-  meltab(el) { S.melTab = el.dataset.v; if (S.rec) recStop(); renderSheet(true); if (S.melTab === 'play') kbChord(E.now() ? Math.floor(E.now().k / 16) : 0); },
-  melrec() { if (S.rec) recStop(); else recStart(); renderSheet(); toast(S.rec ? 'Grabando: toca encima del loop' : 'Grabación guardada'); },
+  meltab(el) { S.melTab = el.dataset.v; if (S.rec) recStop(); if (HUM) humFinish(HUM.phase !== 'rec'); renderSheet(true); if (S.melTab === 'play') kbChord(E.now() ? Math.floor(E.now().k / 16) : 0); },
+  hum() { if (!HUM) humStart(); else humFinish(HUM.phase !== 'rec'); },
+  humnudge(el) {
+    const h = humTake(); if (!h) return; const d = +el.dataset.d, p = S.p;
+    S.undo.push(JSON.stringify(p)); if (S.undo.length > 80) S.undo.shift(); S.redo = [];
+    for (const n of h.notes) { n.t = (n.t + d + 64) % 64; n.l = Math.min(n.l, 64 - n.t); }
+    p.mel.notes.sort((a, b) => a.t - b.t); E.setProject(p); save(); drawMini(-1); haptic();
+  },
+  melrec() { if (HUM) humFinish(true); if (S.rec) recStop(); else recStart(); renderSheet(); toast(S.rec ? 'Grabando: toca encima del loop' : 'Grabación guardada'); },
   quant(el) { S.quant = +el.dataset.v; renderSheet(); },
   golive() { closeSheet(); startLive(); renderStudio(); openSheet('live'); haptic(); },
   live(el) { E.unlock(); if (!E.playing || E.mode !== 'live') startLive(); M.liveQueue(el.dataset.k, E.k); haptic(); renderSheet(); },
@@ -785,7 +888,7 @@ const A = {
   secadd() { edit(p => { p.song.splice(S.secSel + 1, 0, { t: 'verso', b: 8 }); }); S.secSel++; renderSheet(); },
   exwhat(el) { S.ex.what = el.dataset.w; S.ex.files = null; renderSheet(); },
   extog(el) { const k = el.dataset.k; S.ex[k] = !S.ex[k]; S.ex.files = null; renderSheet(); },
-  exgo() { doExport(); },
+  exgo() { E.unlock(); doExport(); },
   async exshare() { const r = await share(S.ex.files, S.p.name); if (r === 'download') toast('Descargando archivos…'); },
   rename() { const v = $('#name-in').value.trim(); if (v) edit(p => { p.name = v; }); closeSheet(); },
   dup() { saveNow(); const c = JSON.parse(JSON.stringify(S.p)); c.id = M.uid(); c.name = S.p.name + ' (copia)'; c.created = Date.now(); open(c); saveNow(); closeSheet(); toast('Duplicado: ' + c.name); },

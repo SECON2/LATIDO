@@ -1,4 +1,4 @@
-// LATIDO · limiter.js — limitador de master con anticipación (AudioWorklet)
+// LATIDO · limiter.js — limitador de master con anticipación (AudioWorklet) y captura del micro
 // Mira 5 ms hacia delante: baja la ganancia ANTES del pico, así sube el volumen sin distorsión ni clics.
 // Garantía: la salida nunca pasa del techo (mín. deslizante + suavizado de caja de la misma longitud).
 class Limiter extends AudioWorkletProcessor {
@@ -54,3 +54,19 @@ class Limiter extends AudioWorkletProcessor {
   }
 }
 registerProcessor('latido-limiter', Limiter);
+
+// Captura del micro (tararear → melodía): manda bloques de ~21 ms con su tiempo de contexto
+class Cap extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Float32Array(1024); this.n = 0; this.t = 0; this.on = true; this.port.onmessage = e => { if (e.data === 'stop') this.on = false; }; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch && this.on) {
+      if (this.n === 0) this.t = currentTime;
+      if (this.n + ch.length > this.b.length) { this.port.postMessage({ t: this.t, d: this.b.slice(0, this.n) }); this.n = 0; this.t = currentTime; }
+      this.b.set(ch, this.n); this.n += ch.length;
+      if (this.n >= 1024) { this.port.postMessage({ t: this.t, d: this.b.slice(0, this.n) }); this.n = 0; }
+    }
+    return this.on;
+  }
+}
+registerProcessor('latido-cap', Cap);
