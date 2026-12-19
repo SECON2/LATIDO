@@ -26,6 +26,13 @@ Es una web app instalable (PWA): funciona a pantalla completa y sin conexión un
 - **Aprende tu gusto:** ♥ y exportar suman; descartar una idea en segundos resta. Las ideas nuevas se eligen
   entre varias candidatas según lo que te gusta. Todo se queda en el dispositivo.
 - Desliza una pista a la izquierda para otra idea y a la derecha para volver a la anterior.
+- **Directo:** lanza intro, verso, estribillo, puente y outro con pads (entran a tempo en el siguiente compás,
+  con subida si cambias a mitad) y un pad «Parón». Graba lo que tocas y se convierte en la estructura de la canción.
+- **Tocar y grabar:** teclado de 15 notas en la escala del beat (tónica y notas del acorde iluminadas); graba
+  encima del loop con cuantización a 1/16, 1/8 o 1/4.
+- **Favoritos ★** en cada lista de sonidos, **versiones** de cada beat (hasta 10), deshacer y rehacer.
+- **Copia de seguridad:** un ZIP con todos tus beats, versiones, gustos y sonidos propios; se restaura igual.
+- **Descargar todos los sonidos** para trabajar sin conexión desde el primer momento.
 
 ## Técnica
 

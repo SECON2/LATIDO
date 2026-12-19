@@ -586,7 +586,7 @@ export class Engine {
     if (list) {
       s.buffer = list[0]; gn.gain.value = { crash: .42, impact: .6, revcrash: .5, down: .32 }[e.kind];
       s.connect(gn); gn.connect(this.track(R, 'fx')); this.keep(R, s);
-      if (e.kind === 'revcrash') { const st = t + bar - s.buffer.duration; if (st >= t) s.start(st); else s.start(t, t - st); }
+      if (e.kind === 'revcrash') { const st = t + bar * (e.bars || 1) - s.buffer.duration; if (st >= t) s.start(st); else s.start(t, t - st); }
       else s.start(t);
       return;
     }
@@ -681,6 +681,21 @@ export class Engine {
   }
   previewDrum(lane, v = 1) { const R = this.previewR(); this.drum(R, lane, v, this.ctx.currentTime + .01, 0); }
   previewNote(tr, midis, len = 4) { const R = this.previewR(), t = this.ctx.currentTime + .02; [].concat(midis).forEach((m, i) => this.note(R, tr, m, t + (tr === 'chords' ? 0 : i * .12), len * R.sd, .85)); }
+  // nota sostenida mientras se mantiene pulsada (teclado): devuelve la función que la suelta
+  holdNote(tr, midi, vel = .86) {
+    const R0 = this.previewR(), ctx = this.ctx, gate = ctx.createGain();
+    gate.connect(R0.g.tr[tr].in);
+    const R = { ...R0, g: { ...R0.g, tr: { ...R0.g.tr, [tr]: { ...R0.g.tr[tr], in: gate } } } };
+    this.note(R, tr, midi, ctx.currentTime + .004, 32 * R0.sd, vel);
+    return () => { gate.gain.setTargetAtTime(0, ctx.currentTime, .07); setTimeout(() => { try { gate.disconnect(); } catch (e) { } }, 1500); };
+  }
+  // posición que se oye ahora mismo, en pasos (con decimales)
+  pos() {
+    if (!this.playing || !this.ctx) return null;
+    const t = this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0);
+    let cur = null; for (const e of this.q) { if (e.t <= t) cur = e; else break; }
+    return cur ? cur.k + (t - cur.t) / this.R.sd : null;
+  }
   previewBass(midi) { const R = this.previewR(); this.bass(R, { midi, glides: [], len: 8 }, this.ctx.currentTime + .02); }
 
   // ── Render offline: mezcla o stem de una pista ──

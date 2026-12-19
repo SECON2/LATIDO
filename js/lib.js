@@ -61,6 +61,11 @@ export async function removeSamples(ids) {
   for (const id of ids) delete USER[id];
   syncPool();
 }
+// copia de seguridad: guarda un sonido tal cual (metadatos + bytes originales)
+export async function putSample(m, bytes) {
+  await run(['meta', 'data'], 'readwrite', t => { t.objectStore('meta').put(m); t.objectStore('data').put(bytes, m.id); });
+  USER[m.id] = m;
+}
 export const byCat = cat => Object.values(USER).filter(m => m.cat === cat).sort((a, b) => a.n.localeCompare(b.n, 'es', { numeric: true }));
 export const libCount = () => Object.keys(USER).length;
 

@@ -3,11 +3,14 @@ import { Engine } from './engine.js';
 import * as M from './gen.js';
 import { GENRES, G, CHORD_STYLES, SONGS, SECTION, SECTION_ORDER } from './genres.js';
 import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from './sounds.js';
-import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
+import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples, getBytes, putSample } from './lib.js';
+import { makeZip } from './zip.js';
+import { zipEntries } from './unzip.js';
+import { SND } from './snd.js';
 import { wav, midi, share } from './export.js';
 import * as TS from './taste.js';
 
-const VERSION = '2.7';
+const VERSION = '2.8';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -19,6 +22,11 @@ const I = {
   stop: svg('<rect x="5.5" y="5.5" width="13" height="13" rx="2.5"/>', 1),
   dice: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.3" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.3" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.3" fill="currentColor"/>'),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+  redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>'),
+  star: svg('<path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1-4.5-4.3 6.1-.8z"/>'),
+  rec: svg('<circle cx="12" cy="12" r="7"/>', 1),
+  live: svg('<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>'),
+  down: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
   back: svg('<path d="m15 18-6-6 6-6"/>'),
   share: svg('<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
   x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
@@ -40,7 +48,7 @@ const I = {
   flame: svg('<path d="M12 22c3.9 0 6.8-2.7 6.8-6.4 0-3.4-2.3-5.4-3.8-8.4-.6 1.9-1.6 3-2.9 3.4C12.4 7 11.3 4 8.8 2c.1 4-3.6 6.4-3.6 11.5C5.2 18.8 8.1 22 12 22z"/>'),
 };
 
-const S = { hist: {}, anim: null, swipeT: 0, gen: null, libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
+const S = { melTab: 'edit', quant: 1, rec: false, dl: null, hist: {}, anim: null, swipeT: 0, gen: null, libCat: 'kick', libBack: null, imp: null, impRes: null, p: null, mode: 'loop', undo: [], redo: [], sheet: null, lane: 'kick', pick: null, brush: { drum: 1, bass: 0, len: 2 }, chordSel: 0, secSel: 0, ex: { what: 'song', mix: true, stems: false, midi: true, files: null, busy: false }, del: null, taps: [] };
 
 // ── utilidades ──
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -64,6 +72,14 @@ function saveAll(l) { try { localStorage.setItem(KEY + '.projects', JSON.stringi
 let st; function save() { clearTimeout(st); st = setTimeout(saveNow, 250); }
 function saveNow() { if (!S.p) return; S.p.updated = Date.now(); const l = loadAll().filter(x => x.id !== S.p.id); l.unshift(S.p); saveAll(l.slice(0, 80)); try { localStorage.setItem(KEY + '.cur', S.p.id); } catch (e) { } }
 addEventListener('pagehide', saveNow);
+const VKEY = id => KEY + '.ver.' + id;
+function versions(id) { try { return JSON.parse(localStorage.getItem(VKEY(id)) || '[]'); } catch (e) { return []; } }
+function saveVersion(p, label) {
+  const l = versions(p.id); l.unshift({ t: Date.now(), label, p: JSON.stringify(p) });
+  try { localStorage.setItem(VKEY(p.id), JSON.stringify(l.slice(0, 10))); return true; } catch (e) { toast('No queda espacio para más versiones'); return false; }
+}
+function favs() { try { return JSON.parse(localStorage.getItem(KEY + '.fav') || '{}'); } catch (e) { return {}; } }
+const favCat = t => t === 'chords' || t === 'mel' ? 'inst' : t;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
 // ── edición con deshacer ──
@@ -77,6 +93,11 @@ function undo() {
   if (!S.undo.length) return;
   S.redo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.undo.pop());
   after(true); toast('Deshecho');
+}
+function redo() {
+  if (!S.redo.length) return;
+  S.undo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.redo.pop());
+  after(true); toast('Rehecho');
 }
 
 function open(p) {
@@ -95,6 +116,7 @@ function renderHome() {
   <p class="lede">Elige un género: suena al instante y luego lo haces tuyo, golpe a golpe.</p>
   ${last ? `<div style="padding:0 20px 16px"><button class="btn pri" style="width:100%;height:54px;font-size:16px" data-act="resume" data-id="${esc(last.id)}">${I.play} Seguir con «${esc(last.name)}»</button></div>` : ''}
   <ul class="genres">${GENRES.map(g => `<li><button data-act="new" data-g="${g.id}" style="--gh:${g.hue}"><div><div class="g-name">${g.name}${g.sub ? `<small>${g.sub}</small>` : ''}</div><div class="g-desc">${g.desc}</div></div><div class="g-bpm">${g.def}<small>BPM</small></div></button></li>`).join('')}</ul>
+  <div style="padding:6px 20px 0"><button class="btn wide" style="width:100%" data-act="dlall" id="dlall" ${S.dl ? 'disabled' : ''}>${I.down}<span>${S.dl ? `Descargando… ${S.dl.i}/${S.dl.n}` : 'Descargar todos los sonidos para usar sin conexión'}</span></button></div>
   <p class="h-note">Para tenerla como app: en Safari, Compartir → Añadir a pantalla de inicio. Funciona sin conexión.<br>Versión ${VERSION}</p>`;
 }
 
@@ -135,7 +157,7 @@ function renderStudio() {
     <ul class="lanes">${TR.map(laneHTML).join('')}</ul>
   </div>
   <nav class="dock">
-    <button data-act="undo" ${S.undo.length ? '' : 'disabled'}>${I.undo}Deshacer</button>
+    <div class="ur"><button data-act="undo" aria-label="Deshacer" ${S.undo.length ? '' : 'disabled'}>${I.undo}</button><button data-act="redo" aria-label="Rehacer" ${S.redo.length ? '' : 'disabled'}>${I.redo}</button></div>
     <button class="big" data-act="rollall">${I.dice}Nueva idea</button>
     <button data-act="sheet" data-s="song">${I.song}Canción</button>
   </nav>`;
@@ -196,7 +218,18 @@ const SHEETS = {
       <div class="row" style="margin-top:6px"><button class="btn wide" data-act="roll" data-t="chords">${I.dice}Otra progresión</button><button class="btn" data-act="oct" data-t="chords" data-d="-1">Oct −</button><button class="btn" data-act="oct" data-t="chords" data-d="1">Oct +</button></div>`;
   },
   mel() {
-    return head('Melodía', 'Escala bloqueada: cualquier nota encaja') +
+    const tabs = `<div class="seg" style="margin:0 0 10px;display:flex"><button style="flex:1" class="${S.melTab !== 'play' ? 'on' : ''}" data-act="meltab" data-v="edit">Editar</button><button style="flex:1" class="${S.melTab === 'play' ? 'on' : ''}" data-act="meltab" data-v="play">Tocar y grabar</button></div>`;
+    if (S.melTab === 'play') {
+      const p = S.p, rows = [[10, 11, 12, 13, 14], [5, 6, 7, 8, 9], [0, 1, 2, 3, 4]];
+      return head('Melodía', 'Teclado en la escala: no hay notas falsas') + tabs +
+        `<canvas id="mini" class="mini" aria-hidden="true"></canvas>
+        <div class="kb">${rows.map(r => r.map(k => { const m = M.melMidi(p, k); return `<button data-key="${k}" class="${k % 7 === 0 ? 'tn' : ''}" aria-label="Nota ${M.NOTES[m % 12]}"><b>${M.NOTES[m % 12]}</b><small>${Math.floor(m / 12) - 1}</small></button>`; }).join('')).join('')}</div>
+        <div class="row" style="margin-top:10px"><button class="btn ${S.rec ? 'pri' : 'hot'} wide" data-act="melrec">${S.rec ? I.stop + 'Parar grabación' : I.rec + 'Grabar sobre el loop'}</button><button class="btn" data-act="clear" data-t="mel">${I.trash}Vaciar</button></div>
+        <div class="lbl">Cuantizar <span>Encaja lo que tocas en la rejilla</span></div><div class="brush">${[[1, '1/16'], [2, '1/8'], [4, '1/4']].map(([v, n]) => `<button class="${S.quant === v ? 'on' : ''}" data-act="quant" data-v="${v}">${n}</button>`).join('')}</div>
+        <div class="row" style="margin-top:10px"><button class="btn" data-act="oct" data-t="mel" data-d="-1">Oct −</button><button class="btn" data-act="oct" data-t="mel" data-d="1">Oct +</button></div>
+        <p class="note">Las teclas iluminadas son las notas del acorde que suena. Graba encima del loop: lo nuevo sustituye a lo que había en ese momento.</p>`;
+    }
+    return head('Melodía', 'Escala bloqueada: cualquier nota encaja') + tabs +
       `<div class="roll-wrap"><div class="keys" id="mkeys"></div><div class="rollsc" id="mroll"><canvas id="mcv"></canvas></div></div>
       <div class="lbl">Duración de nota <span>Toca para poner o quitar</span></div><div class="brush">${[[1, '1/16'], [2, '1/8'], [4, '1/4'], [8, '1/2'], [16, 'Redonda']].map(([v, n]) => `<button class="${S.brush.len === v ? 'on' : ''}" data-act="brush" data-k="len" data-v="${v}">${n}</button>`).join('')}</div>
       <div class="row" style="margin-top:12px"><button class="btn wide" data-act="roll" data-t="mel">${I.dice}Nueva melodía</button><button class="btn wide" data-act="vary">Variar notas</button></div>
@@ -207,8 +240,10 @@ const SHEETS = {
     const t = S.pick, g = M.cfg(S.p), cur = ref(t);
     const rec = LANES.includes(t) ? g.kit[t] : t === 'bass' ? g.bass : t === 'chords' ? g.chordInst : g.melInst;
     const lib = LANES.includes(t) ? DRUMS[t] : t === 'bass' ? BASS : INST;
-    const item = id => { const s = lib[id]; if (!s) return ''; const on = !cur.p && cur.id === id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${id}"><b>${esc(s.n)}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; };
-    let html = head('Sonido · ' + LANE_NAMES[t], 'Toca para escuchar y elegir', t === 'chords' || t === 'mel' || t === 'bass' ? t : 'drums');
+    const fv = favs()[favCat(t)] || [];
+    const item = id => { const s = id.startsWith('u:') ? USER[id] && { n: USER[id].n } : lib[id]; if (!s) return ''; const on = !cur.p && cur.id === id, f = fv.includes(id); return `<div class="item ${on ? 'on' : ''}" style="--c:var(--${t})"><button class="grow" data-act="setsnd" data-id="${esc(id)}"><b>${esc(s.n)}</b></button>${on ? '<span class="tag">Actual</span>' : ''}<button class="star ${f ? 'on' : ''}" data-act="fav" data-id="${esc(id)}" aria-label="${f ? 'Quitar de favoritos' : 'Añadir a favoritos'}">${f ? I.star.replace('fill="none"', 'fill="currentColor"') : I.star}</button></div>`; };
+    let html = head('Sonido · ' + LANE_NAMES[t], E.playing ? 'Lo oyes dentro de tu beat al tocarlo' : 'Toca para escuchar y elegir · ★ favoritos', t === 'chords' || t === 'mel' || t === 'bass' ? t : 'drums');
+    if (fv.length) html += `<div class="grp">Favoritos</div><div class="list">${fv.map(item).join('')}</div>`;
     if (cur.p) html += `<div class="grp">Ahora</div><div class="list"><div class="item on" style="--c:var(--${t})"><b>${esc(cur.n)}<small>Timbre mutado</small></b><span class="tag">Actual</span></div></div>`;
     html += `<div class="row" style="margin:10px 0 2px"><button class="btn hot wide" data-act="mutate" data-t="${t}">${I.spark}Mutar: timbre nuevo</button></div>`;
     if (LANES.includes(t) || t === 'bass' || t === 'chords' || t === 'mel') {
@@ -263,6 +298,7 @@ const SHEETS = {
       ${p.song.length ? `<div class="lbl">Sección ${sel + 1}</div><div class="legend">${SECTION_ORDER.map(k => `<button class="sec-${k}" style="${p.song[sel].t === k ? 'outline:2px solid var(--ink);outline-offset:2px' : ''}" data-act="sectype" data-k="${k}">${SECTION[k].n}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px">${[4, 8, 16].map(b => `<button class="btn ${p.song[sel].b === b ? 'pri' : ''}" data-act="secbars" data-b="${b}">${b}</button>`).join('')}<button class="btn" data-act="secmove" data-d="-1" aria-label="Mover a la izquierda">${I.left}</button><button class="btn" data-act="secmove" data-d="1" aria-label="Mover a la derecha">${I.right}</button><button class="btn" data-act="secdel" aria-label="Borrar sección">${I.trash}</button></div>` : ''}
       <div class="row" style="margin-top:10px"><button class="btn wide" data-act="secadd">${I.plus}Añadir sección</button><button class="btn pri wide" data-act="playsong">${I.play}Escuchar</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn hot wide" data-act="golive">${I.live}Tocar en directo y grabar la estructura</button></div>
       <div class="toggle" style="margin-top:8px"><b>Arreglo de productor<small>Verso más limpio para la voz, parón antes del estribillo y corte del 808</small></b><button class="sw ${p.arr ? 'on' : ''}" data-act="arrtog" aria-label="Arreglo de productor"></button></div>
       ${p.arr ? `<div class="lbl">Parón antes del estribillo</div><div class="brush">${[[2, '½ tiempo'], [4, '1 tiempo'], [8, '2 tiempos'], [16, '1 compás']].map(([v, n]) => `<button class="${p.arr.drop === v ? 'on' : ''}" data-act="arrdrop" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
       <p class="note">Intro y outro con filtro que abre y cierra; el verso deja hueco a la voz; antes de cada estribillo hay subida, corte y golpe.</p>`;
@@ -299,13 +335,26 @@ const SHEETS = {
       <div class="row" style="margin-top:12px"><button class="btn" data-act="libclear">${I.trash}Borrar todos</button></div>`;
     return h;
   },
+  live() {
+    const L = M.LIVE, rec = !!L.rec;
+    return head('Directo', 'Toca una sección: entra en el compás siguiente') +
+      `<div class="lpads">${SECTION_ORDER.map(k => `<button class="lpad sec-${k} ${L.cur === k ? 'now' : ''} ${L.next === k ? 'next' : ''}" data-act="live" data-k="${k}">${SECTION[k].n}</button>`).join('')}<button class="lpad cut" data-hold="cut">Parón<small>Mantén pulsado</small></button></div>
+      <div class="row" style="margin-top:12px"><button class="btn ${rec ? 'pri' : 'hot'} wide" data-act="liverec">${rec ? I.stop + 'Parar y crear la canción' : I.rec + 'Grabar como canción'}</button></div>
+      <p class="note">${rec ? 'Grabando: cada compás se guarda con la sección que suena.' : 'Antes de cada estribillo hay subida y parón solos. Al parar la grabación, lo que has tocado pasa a ser la estructura de la canción (con deshacer).'}</p>`;
+  },
   name() {
-    return head('Nombre del beat') + `<input class="name-in" id="name-in" value="${esc(S.p.name)}" maxlength="40" autocomplete="off" enterkeyhint="done">
-      <div class="row" style="margin-top:10px"><button class="btn pri wide" data-act="rename">Guardar</button><button class="btn" data-act="dup">${I.copy}Duplicar</button></div>`;
+    const vs = versions(S.p.id), dt = t => new Date(t).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return head('Beat', 'Nombre y versiones') + `<input class="name-in" id="name-in" value="${esc(S.p.name)}" maxlength="40" autocomplete="off" enterkeyhint="done">
+      <div class="row" style="margin-top:10px"><button class="btn pri wide" data-act="rename">Guardar</button><button class="btn" data-act="dup">${I.copy}Duplicar</button></div>
+      <div class="lbl">Versiones <span>Fotos del beat a las que puedes volver</span></div>
+      <div class="row"><button class="btn wide" data-act="vsave">${I.plus}Guardar esta versión</button></div>
+      ${vs.length ? `<div class="list" style="margin-top:8px">${vs.map((v, i) => `<div class="item"><button class="grow" data-act="vload" data-i="${i}"><b>${esc(v.label)}<small>${dt(v.t)}</small></b></button><button class="ms" style="width:44px" data-act="vdel" data-i="${i}" aria-label="Borrar versión">✕</button></div>`).join('')}</div>` : '<p class="note">Aún no hay versiones. Al exportar se guarda una sola.</p>'}`;
   },
   projects() {
     const l = loadAll();
-    return head('Mis beats', l.length + (l.length === 1 ? ' guardado' : ' guardados') + ' en este iPhone') + (l.length ? `<div class="list">${l.map(x => `<div class="item" style="--c:${G[x.genre].hue}"><button style="flex:1;text-align:left" data-act="load" data-id="${esc(x.id)}"><b>${esc(x.name)}<small>${G[x.genre].name} · ${M.NOTES[x.root]} ${M.SCALE_NAMES[x.scale].toLowerCase()} · ${x.bpm} BPM · ${new Date(x.updated).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</small></b></button><button class="ms ${S.del === x.id ? 'on' : ''}" style="width:${S.del === x.id ? 86 : 44}px" data-act="delp" data-id="${esc(x.id)}" aria-label="Borrar">${S.del === x.id ? '¿Borrar?' : '✕'}</button></div>`).join('')}</div>` : '<p class="empty">Aún no hay beats guardados.</p>');
+    const bk = `<div class="row" style="margin-top:12px"><button class="btn wide" data-act="backup">${I.share}Copia de seguridad</button><label class="btn wide imp">${I.folder}Restaurar<input type="file" id="restore-in" accept=".zip,application/zip" aria-label="Restaurar copia"></label></div>
+      <p class="note">La copia guarda tus beats, versiones, gustos y sonidos importados en un ZIP. «Guardar en Archivos» para tenerla a salvo o pasarla a otro iPhone.</p>`;
+    return head('Mis beats', l.length + (l.length === 1 ? ' guardado' : ' guardados') + ' en este iPhone') + bk + (l.length ? `<div class="list">${l.map(x => `<div class="item" style="--c:${G[x.genre].hue}"><button style="flex:1;text-align:left" data-act="load" data-id="${esc(x.id)}"><b>${esc(x.name)}<small>${G[x.genre].name} · ${M.NOTES[x.root]} ${M.SCALE_NAMES[x.scale].toLowerCase()} · ${x.bpm} BPM · ${new Date(x.updated).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</small></b></button><button class="ms ${S.del === x.id ? 'on' : ''}" style="width:${S.del === x.id ? 86 : 44}px" data-act="delp" data-id="${esc(x.id)}" aria-label="Borrar">${S.del === x.id ? '¿Borrar?' : '✕'}</button></div>`).join('')}</div>` : '<p class="empty">Aún no hay beats guardados.</p>');
   },
 };
 
@@ -313,7 +362,8 @@ function renderSheet(fresh) {
   const b = $('#sheet-body'), top = fresh ? 0 : b.scrollTop, rs = $('#mroll'), rl = rs ? rs.scrollLeft : null;
   b.innerHTML = SHEETS[S.sheet]();
   b.scrollTop = top;
-  if (S.sheet === 'mel') setupRoll(rl);
+  if (S.sheet === 'mel' && S.melTab !== 'play') setupRoll(rl);
+  if (S.sheet === 'mel' && S.melTab === 'play') drawMini(-1);
   lastStep = -1;
 }
 
@@ -347,6 +397,60 @@ function drawRoll(now) {
   }
   c.globalAlpha = 1; c.fillStyle = '#5d636d'; c.font = '700 11px Manrope, sans-serif';
   for (let b = 0; b < 4; b++) c.fillText(M.voicings(p)[b].name, b * 16 * CW + 6, H - 6);
+}
+// minimapa de la melodía (pestaña Tocar)
+function drawMini(now) {
+  const cv = $('#mini'); if (!cv) return; const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = '#0b0c0e'; c.fillRect(0, 0, w, h);
+  const sw = w / 64, rh = h / ROWS;
+  for (let b = 0; b < 4; b++) { c.fillStyle = b % 2 ? '#101215' : '#0d0f12'; c.fillRect(b * 16 * sw, 0, 16 * sw, h); }
+  if (now >= 0) { c.fillStyle = 'rgba(238,241,244,.14)'; c.fillRect(now * sw, 0, Math.max(2, sw), h); }
+  c.fillStyle = '#7fe8d6';
+  for (const n of S.p.mel.notes) { c.globalAlpha = .55 + n.v * .45; c.fillRect(n.t * sw + 1, (ROWS - 1 - n.r) * rh + 1, Math.max(2, n.l * sw - 2), Math.max(2, rh - 2)); }
+  c.globalAlpha = 1;
+}
+function kbChord(bar) { // ilumina las notas del acorde que suena
+  const { d, x } = S.p.prog[((bar % 4) + 4) % 4], cs = new Set([d, d + 2, d + 4].concat(x === '7' || x === '9' || x === '11' ? [d + 6] : []).map(v => v % 7));
+  document.querySelectorAll('.kb [data-key]').forEach(k => k.classList.toggle('ct', cs.has(+k.dataset.key % 7)));
+}
+// teclado: mantener = nota sostenida; con grabación, se guarda cuantizada en el loop
+const held = {};
+function keyDown(el, id) {
+  const r = +el.dataset.key, rel = E.holdNote('mel', M.melMidi(S.p, r));
+  el.classList.add('down'); haptic();
+  held[id] = { r, rel, el, pos: S.rec ? E.pos() : null };
+}
+function keyUp(id) {
+  const h = held[id]; if (!h) return; delete held[id];
+  h.rel(); h.el.classList.remove('down');
+  if (!S.rec || h.pos == null) return;
+  const end = E.pos(); if (end == null) return;
+  const q = S.quant, st = Math.round(h.pos / q) * q, t = ((st % 64) + 64) % 64;
+  const l = Math.min(64 - t, Math.max(q, Math.min(16, Math.round((end - h.pos) / q) * q)));
+  const p = S.p, take = S.take || (S.take = new Set());
+  p.mel.notes = p.mel.notes.filter(n => take.has(n) || !(n.t >= t && n.t < t + l));
+  const n = { t, r: h.r, l, v: .9 }; take.add(n); p.mel.notes.push(n); p.mel.notes.sort((a, b) => a.t - b.t);
+  E.setProject(p); save(); drawMini(-1);
+}
+document.addEventListener('pointerdown', e => { const k = e.target.closest && e.target.closest('[data-key]'); if (!k) return; e.preventDefault(); E.unlock(); keyDown(k, e.pointerId); });
+['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, e => keyUp(e.pointerId)));
+document.addEventListener('pointerdown', e => { const c = e.target.closest && e.target.closest('[data-hold="cut"]'); if (!c) return; e.preventDefault(); M.LIVE.cut = true; c.classList.add('down'); haptic(); });
+['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, () => { if (M.LIVE.cut) { M.LIVE.cut = false; document.querySelectorAll('[data-hold="cut"]').forEach(c => c.classList.remove('down')); } }));
+function recStart() {
+  if (S.rec) return; S.rec = true; S.take = new Set();
+  S.undo.push(JSON.stringify(S.p)); if (S.undo.length > 80) S.undo.shift(); S.redo = [];
+  if (!E.playing) { E.play(S.p, S.mode === 'live' ? 'loop' : S.mode); renderPlay(); }
+}
+function recStop() { if (!S.rec) return; S.rec = false; S.take = null; renderStudio(); }
+// directo
+function startLive() { if (E.playing) E.stop(); S.mode = 'live'; M.liveReset('intro'); E.play(S.p, 'live'); renderPlay(); }
+function liveFinish() {
+  const L = M.LIVE, r = L.rec, o = L.recFrom % 4; L.rec = null; if (!r) return;
+  const segs = []; for (const t of r) { const l = segs[segs.length - 1]; if (l && l.t === t) l.b++; else segs.push({ t, b: 1 }); }
+  if (r.length < 2) { toast('Muy corto: toca al menos dos compases'); return; }
+  // la grabación empezó en el compás o de la progresión: se rota todo para que la canción suene igual que en directo
+  edit(p => { p.song = segs; if (o) M.rotateBars(p, o); }); S.secSel = 0; toast(`Canción creada: ${r.length} compases, ${segs.length} secciones`);
 }
 function rollTap(e) {
   const cv = $('#mcv'), r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -440,10 +544,13 @@ function onStep(k) {
   } else { const u = $('.lanes .mstrip u'); if (u) u.hidden = true; }
   if (S.sheet === 'drums' || S.sheet === 'bass') { const pads = document.querySelectorAll('.pads .pad'); if (k >= 0 && pads[s]) pads[s].classList.add('now'); }
   if (S.sheet === 'chords' && k >= 0) { const c = document.querySelectorAll('.cpad')[bar % 4]; if (c) c.classList.add('now'); }
-  if (S.sheet === 'mel') drawRoll(k < 0 ? -1 : (bar % 4) * 16 + s);
+  if (S.sheet === 'mel' && S.melTab !== 'play') drawRoll(k < 0 ? -1 : (bar % 4) * 16 + s);
+  if (S.sheet === 'mel' && S.melTab === 'play') { drawMini(k < 0 ? -1 : (bar % 4) * 16 + s); if (s <= 0) kbChord(Math.max(0, bar)); }
+  if (S.sheet === 'live' && s <= 0) { const L = M.LIVE; document.querySelectorAll('.lpad[data-k]').forEach(b => { b.classList.toggle('now', b.dataset.k === L.cur); b.classList.toggle('next', b.dataset.k === L.next); }); }
   const sub = $('#sub');
   if (sub) {
     if (k >= 0 && E.mode === 'song') { const sec = M.sectionAt(S.p, bar, 'song'); if (sec) sub.textContent = `${SECTION[sec.t].n} · compás ${bar - sec.start + 1}/${sec.b}`; }
+    else if (k >= 0 && E.mode === 'live') sub.textContent = `En directo · ${SECTION[M.LIVE.cur].n}${M.LIVE.next ? ' → ' + SECTION[M.LIVE.next].n : ''}${M.LIVE.rec ? ' · grabando' : ''}`;
     else sub.textContent = subLine(S.p);
   }
   if (S.sheet === 'song' && k >= 0) { const sec = M.sectionAt(S.p, bar, 'song'); document.querySelectorAll('.blk').forEach((b, i) => b.classList.toggle('now', E.mode === 'song' ? sec && i === sec.i : i === S.secSel)); }
@@ -495,7 +602,8 @@ const fresh = () => { S.gen = { t: Date.now(), dirty: false }; };
 
 // ── Transporte ──
 function play(fromSong) {
-  if (E.playing) { E.stop(); }
+  if (E.playing) { E.stop(); if (S.rec) recStop(); if (M.LIVE.rec) liveFinish(); }
+  else if (S.mode === 'live') startLive();
   else { E.play(S.p, S.mode); }
   renderPlay();
 }
@@ -528,7 +636,7 @@ async function doExport() {
       await new Promise(r => setTimeout(r, 0));
     }
     if (ex.midi) files.push(new File([midi(p, mode)], base + '.mid', { type: 'audio/midi' }));
-    ex.files = files; toast('Listo: toca Compartir'); TS.kept(p);
+    ex.files = files; toast('Listo: toca Compartir'); TS.kept(p); saveVersion(p, 'Exportado');
   } catch (e) { console.error(e); toast('No se pudo exportar: ' + (e.message || e)); }
   ex.busy = false; if (S.sheet === 'export') renderSheet();
 }
@@ -542,7 +650,7 @@ const A = {
   resume(el) { const x = loadAll().find(p => p.id === el.dataset.id); if (x) { E.unlock(); open(x); } },
   home() { if (E.playing) E.stop(); saveNow(); closeSheet(); $('#studio').hidden = true; $('#home').hidden = false; renderHome(); },
   play() { play(); haptic(); },
-  mode(el) { S.mode = el.dataset.m; const was = E.playing; if (was) E.stop(); renderStudio(); if (was) { E.play(S.p, S.mode); renderPlay(); } },
+  mode(el) { if (M.LIVE.rec) liveFinish(); const wasLive = S.mode === 'live'; S.mode = el.dataset.m; const was = E.playing; if (was) E.stop(); renderStudio(); if (was) { E.play(S.p, S.mode); renderPlay(); } else if (wasLive) renderPlay(); },
   playsong() { S.mode = 'song'; if (E.playing) E.stop(); E.play(S.p, 'song'); closeSheet(); renderStudio(); renderPlay(); },
   roll(el) { laneNav(el.dataset.t, 1); },
   rollall() {
@@ -570,6 +678,53 @@ const A = {
   mute(el) { const t = el.dataset.t; S.p.mix[t].m = !S.p.mix[t].m; after(); },
   solo(el) { const t = el.dataset.t; S.p.mix[t].s = !S.p.mix[t].s; after(); },
   undo() { undo(); },
+  redo() { redo(); },
+  meltab(el) { S.melTab = el.dataset.v; if (S.rec) recStop(); renderSheet(true); if (S.melTab === 'play') kbChord(E.now() ? Math.floor(E.now().k / 16) : 0); },
+  melrec() { if (S.rec) recStop(); else recStart(); renderSheet(); toast(S.rec ? 'Grabando: toca encima del loop' : 'Grabación guardada'); },
+  quant(el) { S.quant = +el.dataset.v; renderSheet(); },
+  golive() { closeSheet(); startLive(); renderStudio(); openSheet('live'); haptic(); },
+  live(el) { E.unlock(); if (!E.playing || E.mode !== 'live') startLive(); M.liveQueue(el.dataset.k, E.k); haptic(); renderSheet(); },
+  liverec() {
+    const L = M.LIVE;
+    if (L.rec) { liveFinish(); renderSheet(); return; }
+    if (!E.playing || E.mode !== 'live') startLive();
+    L.recFrom = Math.floor(E.k / 16) + (E.k % 16 ? 1 : 0); L.rec = [];
+    toast('Grabando desde el próximo compás'); haptic(); renderSheet();
+  },
+  fav(el) {
+    const t = S.pick, id = el.dataset.id, c = favCat(t), F = favs(), l = F[c] = F[c] || [], i = l.indexOf(id);
+    if (i >= 0) l.splice(i, 1); else l.unshift(id);
+    try { localStorage.setItem(KEY + '.fav', JSON.stringify(F)); } catch (e) { }
+    for (const tr of c === 'inst' ? ['chords', 'mel'] : [t]) TS.bump('s:' + tr + ':' + id, i >= 0 ? -1.5 : 1.5);
+    haptic(); renderSheet();
+  },
+  vsave() { if (saveVersion(S.p, 'Versión ' + (versions(S.p.id).length + 1))) { toast('Versión guardada'); renderSheet(); } },
+  vload(el) { const v = versions(S.p.id)[+el.dataset.i]; if (!v) return; edit(p => { const q = JSON.parse(v.p); for (const k of Object.keys(p)) delete p[k]; Object.assign(p, q); }, true); toast('Has vuelto a «' + v.label + '»'); },
+  vdel(el) { const l = versions(S.p.id); l.splice(+el.dataset.i, 1); try { localStorage.setItem(VKEY(S.p.id), JSON.stringify(l)); } catch (e) { } renderSheet(); },
+  async backup() {
+    toast('Preparando la copia…');
+    try {
+      const enc = new TextEncoder(), files = [], sounds = [], vers = {}, list = loadAll();
+      for (const m of Object.values(USER)) { const b = await getBytes(m.id); if (b) { const f = 'sonidos/' + m.id.replace(/[^\w]/g, '_') + '.bin'; files.push({ name: f, data: new Uint8Array(b) }); sounds.push({ m, f }); } }
+      for (const p of list) { const v = versions(p.id); if (v.length) vers[p.id] = v; }
+      const data = { app: 'latido', v: 1, date: Date.now(), projects: list, versions: vers, taste: TS.dump(), fav: favs(), libuse: M.POOL.use, sounds };
+      files.unshift({ name: 'latido.json', data: enc.encode(JSON.stringify(data)) });
+      const f = new File([makeZip(files)], `Latido-copia-${new Date().toISOString().slice(0, 10)}.zip`, { type: 'application/zip' });
+      const r = await share([f], 'Copia de Latido'); if (r === 'download') toast('Descargando la copia…');
+    } catch (e) { console.error(e); toast('No se pudo crear la copia'); }
+  },
+  async dlall() {
+    if (S.dl) return;
+    const urls = [...new Set(Object.values(SND).flatMap(m => m.f))].map(f => new URL(`assets/snd/${f}`, location.href).href);
+    S.dl = { i: 0, n: urls.length }; renderHome();
+    let bad = 0;
+    try {
+      const c = await caches.open('latido-snd'); let next = 0;
+      const upd = () => { const b = $('#dlall span'); if (b) b.textContent = `Descargando… ${S.dl.i}/${S.dl.n}`; };
+      await Promise.all([0, 1, 2, 3].map(async () => { while (next < urls.length) { const u = urls[next++]; try { if (!(await c.match(u))) { const r = await fetch(u); if (r.ok) await c.put(u, r); else bad++; } } catch (e) { bad++; } S.dl.i++; upd(); } }));
+    } catch (e) { bad = -1; }
+    S.dl = null; renderHome(); toast(bad ? 'Algunos sonidos no se pudieron descargar: inténtalo con conexión' : 'Listo: todos los sonidos funcionan sin conexión');
+  },
   edit(el) { const t = el.dataset.t; if (LANES.includes(t)) { S.lane = t; openSheet('drums'); } else openSheet(t); },
   sheet(el) { const s = el.dataset.s; if (s === 'export') S.ex.files = null; openSheet(s); },
   close() { closeSheet(); },
@@ -639,7 +794,7 @@ const A = {
   delp(el) {
     const id = el.dataset.id;
     if (S.del !== id) { S.del = id; renderSheet(); return; }
-    saveAll(loadAll().filter(x => x.id !== id)); S.del = null;
+    saveAll(loadAll().filter(x => x.id !== id)); S.del = null; try { localStorage.removeItem(VKEY(id)); } catch (e) { }
     if (S.p && S.p.id === id) S.p = null;
     renderSheet(); renderHome(); toast('Beat borrado');
   },
@@ -686,6 +841,25 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => { if (e.target.id === 'mcv') rollTap(e); });
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.id === 'restore-in') {
+    const file = el.files[0]; if (!file) return;
+    try {
+      const ents = await zipEntries(file), je = ents.find(x => x.name === 'latido.json');
+      if (!je) throw new Error('No es una copia de Latido');
+      const data = JSON.parse(new TextDecoder().decode(await je.read()));
+      const map = new Map(loadAll().map(p => [p.id, p])); let nb = 0, ns = 0;
+      for (const p of data.projects || []) { const c = map.get(p.id); if (!c || (p.updated || 0) > (c.updated || 0)) { map.set(p.id, p); nb++; } }
+      saveAll([...map.values()].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 80));
+      for (const [id, v] of Object.entries(data.versions || {})) if (!versions(id).length) try { localStorage.setItem(VKEY(id), JSON.stringify(v)); } catch (e) { }
+      TS.restore(data.taste);
+      const F = favs(); for (const [c, l] of Object.entries(data.fav || {})) F[c] = [...new Set([...(F[c] || []), ...l])];
+      try { localStorage.setItem(KEY + '.fav', JSON.stringify(F)); } catch (e) { }
+      for (const x of data.sounds || []) if (x.m && !USER[x.m.id]) { const e2 = ents.find(z => z.name === x.f); if (e2) { await putSample(x.m, await e2.read()); ns++; } }
+      await loadLibrary(); renderSheet(); renderHome();
+      toast(`Restaurado: ${nb} beats y ${ns} sonidos`);
+    } catch (e) { console.error(e); toast('No se pudo restaurar: ' + (e.message || e)); }
+    el.value = ''; return;
+  }
   if (el.id === 'imp-in') {
     const files = [...el.files]; if (!files.length) return;
     S.imp = { i: 0, n: files.length, name: 'Leyendo…' }; S.impRes = null; renderSheet();

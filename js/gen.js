@@ -488,7 +488,29 @@ export function steer(p, kind) {
 
 // ── Línea de tiempo ──
 export function songBars(p) { return p.song.reduce((a, s) => a + s.b, 0); }
+// ── Directo: las secciones se lanzan en vivo y cambian al compás siguiente ──
+export const LIVE = { cur: 'hook', start: 0, next: null, at: 0, prev: null, rec: null, recFrom: 0, cut: false };
+export function liveReset(t = 'hook', bar = 0) { Object.assign(LIVE, { cur: t, start: bar, next: null, at: 0, prev: null, rec: null, cut: false, fxNow: false }); }
+export function liveQueue(t, kNext) {
+  if (t === LIVE.cur && !LIVE.next) return false;
+  LIVE.next = t === LIVE.cur ? null : t; LIVE.at = kNext % 16 === 0 ? kNext / 16 : Math.floor(kNext / 16) + 1;
+  LIVE.fxNow = kNext % 16 !== 0; // la subida empieza ya, con lo que quede de compás
+  return true;
+}
+// desplaza el beat o compases: la progresión, la melodía y las variaciones empiezan en otro compás
+export function rotateBars(p, o) {
+  o = ((o % 4) + 4) % 4; if (!o) return;
+  p.prog = [0, 1, 2, 3].map(i => p.prog[(i + o) % 4]);
+  p.mel.notes = p.mel.notes.map(n => ({ ...n, t: (((n.t - o * 16) % 64) + 64) % 64 })).sort((a, b) => a.t - b.t);
+  if (p.vmap) for (const l in p.vmap) { const m = p.vmap[l], nm = {}; for (const b in m) nm[(((+b - o) % 4) + 4) % 4] = m[b]; p.vmap[l] = nm; }
+}
+function liveSec(bar) {
+  const L = LIVE;
+  if (L.next && bar >= L.at) return { t: L.next, start: L.at, b: 1e9, i: -1, next: null, prev: { t: L.cur } };
+  return { t: L.cur, start: Math.min(L.start, bar), b: L.next ? L.at - L.start : 1e9, i: -1, next: L.next ? { t: L.next } : null, prev: L.prev };
+}
 export function sectionAt(p, bar, mode) {
+  if (mode === 'live') return liveSec(bar);
   if (mode !== 'song') return { t: 'hook', start: 0, b: 4, i: -1, next: null, prev: null };
   let acc = 0;
   for (let i = 0; i < p.song.length; i++) {
@@ -501,12 +523,13 @@ export function sectionAt(p, bar, mode) {
 const trackOn = (sec, tr) => SECTION[sec.t].on.includes(tr);
 // Parón: antes del estribillo (largo según p.arr.drop) y, con arreglo, un corte del 808 a mitad de estribillo
 function cut(p, sec, bar, s, mode) {
-  if (mode !== 'song' || !p.fills) return false;
+  if (mode === 'live' && LIVE.cut) return true;
+  if (mode === 'loop' || !p.fills) return false;
   if (bar === sec.start + sec.b - 1 && sec.next && sec.next.t === 'hook' && s >= 16 - (p.arr ? p.arr.drop : 2)) return true;
   return !!(p.arr && p.arr.stop && sec.t === 'hook' && sec.b >= 8 && bar - sec.start === 3 && s >= 12);
 }
 // ¿Suenan las variaciones en este compás? En el verso (con arreglo) solo cada 8 compases
-const varOn = (p, sec, bar, mode) => !!(p.vary && p.vmap) && (mode !== 'song' || !p.arr || sec.t !== 'verso' || (bar - sec.start) % 8 === 7);
+const varOn = (p, sec, bar, mode) => !!(p.vary && p.vmap) && (mode === 'loop' || !p.arr || sec.t !== 'verso' || (bar - sec.start) % 8 === 7);
 function vop(p, lane, bar, s) { const m = p.vmap[lane], ops = m && m[bar % 4]; if (ops) for (const o of ops) if (o[0] === s) return o; return null; }
 function bAt(p, j, mode, sec) {
   const s = j % 16, bar = Math.floor(j / 16);
@@ -518,27 +541,33 @@ function bAt(p, j, mode, sec) {
 
 // Devuelve los eventos del paso absoluto k
 export function eventsAt(p, k, mode) {
-  const bar = Math.floor(k / 16), s = k % 16, slot = bar % 4, sec = sectionAt(p, bar, mode);
+  const bar = Math.floor(k / 16), s = k % 16, slot = bar % 4;
+  if (mode === 'live' && s === 0) { // el planificador llega al compás: se aplica el cambio pedido y se graba
+    if (LIVE.next && bar >= LIVE.at) { LIVE.prev = { t: LIVE.cur }; LIVE.cur = LIVE.next; LIVE.start = LIVE.at; LIVE.next = null; }
+    if (LIVE.rec && bar >= LIVE.recFrom) LIVE.rec.push(LIVE.cur);
+  }
+  const sec = sectionAt(p, bar, mode), sm = mode !== 'loop';
   if (!sec) return [];
   const ev = [], lastBar = bar === sec.start + sec.b - 1, intoHook = sec.next && sec.next.t === 'hook';
-  const vOn = varOn(p, sec, bar, mode), verseA = !!p.arr && mode === 'song' && sec.t === 'verso';
-  const loopFill = mode !== 'song' && slot === 3 && p.fills && !vOn;
+  const vOn = varOn(p, sec, bar, mode), verseA = !!p.arr && sm && sec.t === 'verso';
+  const loopFill = !sm && slot === 3 && p.fills && !vOn;
   if (bar === sec.start && s === 0) {
-    ev.push({ tr: 'sec', sec: sec.t, bars: sec.b });
-    if (mode === 'song' && sec.t === 'hook' && sec.prev && p.fills) ev.push({ tr: 'fx', kind: 'crash' }, { tr: 'fx', kind: 'impact' });
+    ev.push({ tr: 'sec', sec: sec.t, bars: mode === 'live' ? 4 : sec.b });
+    if (sm && sec.t === 'hook' && sec.prev && p.fills) ev.push({ tr: 'fx', kind: 'crash' }, { tr: 'fx', kind: 'impact' });
   }
-  if (mode === 'song' && p.fills && lastBar && intoHook && s === 0) ev.push({ tr: 'fx', kind: 'riser', bars: 1 }, { tr: 'fx', kind: 'revcrash' });
-  if (mode === 'song' && p.fills && bar === sec.start && s === 0 && sec.prev && sec.prev.t === 'hook' && (sec.t === 'puente' || sec.t === 'outro' || sec.t === 'verso')) ev.push({ tr: 'fx', kind: sec.t === 'verso' ? 'crash' : 'down' });
+  if (sm && p.fills && lastBar && intoHook && s === 0) ev.push({ tr: 'fx', kind: 'riser', bars: 1 }, { tr: 'fx', kind: 'revcrash' });
+  if (mode === 'live' && LIVE.fxNow && lastBar) { LIVE.fxNow = false; if (intoHook && p.fills && s <= 12) ev.push({ tr: 'fx', kind: 'riser', bars: (16 - s) / 16 }, { tr: 'fx', kind: 'revcrash', bars: (16 - s) / 16 }); }
+  if (sm && p.fills && bar === sec.start && s === 0 && sec.prev && sec.prev.t === 'hook' && (sec.t === 'puente' || sec.t === 'outro' || sec.t === 'verso')) ev.push({ tr: 'fx', kind: sec.t === 'verso' ? 'crash' : 'down' });
   const drop = cut(p, sec, bar, s, mode);
 
   for (const lane of LANES) {
     if (!trackOn(sec, lane)) continue;
-    if (verseA && lane === 'perc' && bar - sec.start < sec.b / 2) continue; // la percusión entra a mitad del verso
+    if (verseA && lane === 'perc' && bar - sec.start < Math.min(sec.b, 16) / 2) continue; // la percusión entra a mitad del verso
     let v = p.drums[lane].steps[s], pr = 0, po = 0;
     const o = vOn && vop(p, lane, bar, s); if (o) { v = o[1]; pr = o[2] || 0; po = o[3] || 0; }
     if (verseA && v >= 3) { v = 1; pr = po = 0; } // verso sin rolls: deja sitio a la voz
     if (drop && lane !== 'hat') v = 0;
-    if (lastBar && mode === 'song' && p.fills && sec.next) {
+    if (lastBar && sm && p.fills && sec.next) {
       if (lane === 'hat' && s >= 12 && intoHook) { v = s === 15 ? 5 : s >= 14 ? 4 : v || 1; pr = po = 0; }
       if (lane === 'snare' && intoHook && s >= 12 && s < 14 && !v) v = 2;
     }

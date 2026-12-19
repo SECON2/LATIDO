@@ -34,6 +34,9 @@ export const reject = p => add(p, -.3);   // lo descartaste en segundos
 export const active = () => load().n > 0;
 export const w = f => load().w[f] || 0;
 export const score = p => feats(p).reduce((s, f) => s + w(f), 0);
+export function bump(f, amt) { const t = load(); t.w[f] = Math.max(-4, Math.min(4, (t.w[f] || 0) + amt)); t.n++; store(); }
+export const dump = () => load();
+export function restore(x) { if (x && x.w && !active()) { T = { w: x.w, n: x.n || 1 }; store(); } }
 export function reset() { T = { w: {}, n: 0 }; store(); }
 
 // Elige de una lista con preferencia por los primeros (como pickFront) y por lo que te gusta
