@@ -6,7 +6,7 @@ import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from 
 import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
 import { wav, midi, share } from './export.js';
 
-const VERSION = '2.1';
+const VERSION = '2.5';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -206,7 +206,11 @@ const SHEETS = {
     }
     html += `<div class="grp">Recomendados para ${g.name}</div><div class="list">${rec.map(item).join('')}</div>`;
     if (t === 'chords' || t === 'mel') html += INST_GROUPS.map(([n, ids]) => { const r = ids.filter(i => !rec.includes(i)); return r.length ? `<div class="grp">${n}</div><div class="list">${r.map(item).join('')}</div>` : ''; }).join('');
-    else { const r = Object.keys(lib).filter(i => !rec.includes(i)); if (r.length) html += `<div class="grp">Más sonidos</div><div class="list">${r.map(item).join('')}</div>`; }
+    else {
+      const r = Object.keys(lib).filter(i => !rec.includes(i) && !lib[i].old), o = Object.keys(lib).filter(i => !rec.includes(i) && lib[i].old);
+      if (r.length) html += `<div class="grp">Más sonidos</div><div class="list">${r.map(item).join('')}</div>`;
+      if (o.length) html += `<div class="grp">Clásicos · sintetizados</div><div class="list">${o.map(item).join('')}</div>`;
+    }
     return html;
   },
   key() {

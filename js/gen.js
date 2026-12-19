@@ -284,7 +284,8 @@ export function eventsAt(p, k, mode) {
     ev.push({ tr: 'sec', sec: sec.t, bars: sec.b });
     if (mode === 'song' && sec.t === 'hook' && sec.prev && p.fills) ev.push({ tr: 'fx', kind: 'crash' }, { tr: 'fx', kind: 'impact' });
   }
-  if (mode === 'song' && p.fills && lastBar && intoHook && s === 0) ev.push({ tr: 'fx', kind: 'riser', bars: 1 });
+  if (mode === 'song' && p.fills && lastBar && intoHook && s === 0) ev.push({ tr: 'fx', kind: 'riser', bars: 1 }, { tr: 'fx', kind: 'revcrash' });
+  if (mode === 'song' && p.fills && bar === sec.start && s === 0 && sec.prev && sec.prev.t === 'hook' && (sec.t === 'puente' || sec.t === 'outro' || sec.t === 'verso')) ev.push({ tr: 'fx', kind: sec.t === 'verso' ? 'crash' : 'down' });
   const drop = mode === 'song' && p.fills && lastBar && intoHook && s >= 14;
 
   for (const lane of LANES) {

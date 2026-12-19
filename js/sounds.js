@@ -48,6 +48,22 @@ export const DRUMS = {
   },
 };
 
+
+// ── Batería grabada (v3): samples CC0 procesados + capas sintéticas, con round robin ──
+// smp: id en snd.js · fb: sonido sintético de reserva mientras carga · alt: sample para los golpes «suaves» (percusión de dos tonos)
+const SP = () => ({ pitch: 0, decay: 1, tone: 0, drive: 0 });
+const NEW = {
+  kick: [['k2_trap', 'Kick 808', 'k/trap', 'k_trap'], ['k2_golpe', 'Kick Golpe', 'k/golpe', 'k_seco'], ['k2_perreo', 'Kick Perreo', 'k/perreo', 'k_perreo'], ['k2_hondo', 'Kick Hondo', 'k/hondo', 'k_hondo'], ['k2_seda', 'Kick Seda', 'k/seda', 'k_seda'], ['k2_detroit', 'Kick Detroit', 'k/detroit', 'k_detroit'], ['k2_drill', 'Kick Drill', 'k/drill', 'k_seco'], ['k2_bombo', 'Bombo Real', 'k/bombo', 'k_polvo'], ['k2_polvo', 'Bombo Polvo', 'k/polvo', 'k_polvo']],
+  snare: [['s2_palmas', 'Palmas', 's/palmas', 's_claptrap'], ['s2_trap', 'Caja Trap', 's/trap', 's_cajatrap'], ['s2_dembow', 'Caja Dembow', 's/dembow', 's_dembow'], ['s2_drill', 'Caja Drill', 's/drill', 's_drill'], ['s2_nube', 'Palmas Nube', 's/nube', 's_nube'], ['s2_seco', 'Clap Seco', 's/seco', 's_claptrap'], ['s2_detroit', 'Clap Detroit', 's/detroit', 's_detroit'], ['s2_boombap', 'Caja Boom Bap', 's/boombap', 's_polvo'], ['s2_polvo', 'Caja Polvo', 's/polvo', 's_polvo'], ['s2_seda', 'Caja Seda', 's/seda', 's_cajatrap'], ['s2_rim', 'Rim', 's/rim', 's_rim'], ['s2_snap', 'Snap', 's/snap', 's_snap']],
+  hat: [['h2_trap', 'Hat Trap', 'h/trap', 'h_trap'], ['h2_cristal', 'Hat Cristal', 'h/cristal', 'h_cristal'], ['h2_808', 'Hat 808', 'h/808', 'h_trap'], ['h2_seda', 'Hat Seda', 'h/seda', 'h_seda'], ['h2_polvo', 'Hat Polvo', 'h/polvo', 'h_polvo'], ['h2_boom', 'Hat Boom Bap', 'h/boom', 'h_polvo'], ['h2_shaker', 'Shaker', 'h/shaker', 'h_shaker']],
+  open: [['o2_trap', 'Open Trap', 'o/trap', 'o_trap'], ['o2_corto', 'Open Corto', 'o/corto', 'o_corto'], ['o2_seda', 'Open Seda', 'o/seda', 'o_seda'], ['o2_polvo', 'Open Polvo', 'o/polvo', 'o_polvo'], ['o2_808', 'Open 808', 'o/808', 'o_trap']],
+  perc: [['p2_conga', 'Congas', 'p/conga', 'p_conga', 'p/tumba'], ['p2_bongo', 'Bongós', 'p/bongo', 'p_bongo', 'p/bongol'], ['p2_timbal', 'Timbales', 'p/timbal', 'p_timbal', 'p/timbalb'], ['p2_guiro', 'Güiro', 'p/guiro', 'p_shaker'], ['p2_claves', 'Claves', 'p/claves', 'p_rim'], ['p2_cencerro', 'Cencerro', 'p/cencerro', 'p_cencerro'], ['p2_agogo', 'Agogó', 'p/agogo', 'p_cencerro', 'p/agogol'], ['p2_shaker', 'Shaker', 'p/shaker', 'p_shaker'], ['p2_pandereta', 'Pandereta', 'p/pandereta', 'p_shaker'], ['p2_rim', 'Rim', 'p/rim', 'p_rim'], ['p2_bloque', 'Bloque', 'p/bloque', 'p_rim'], ['p2_cajon', 'Cajón', 'p/cajon', 'p_tom'], ['p2_tumba', 'Tumba', 'p/tumba', 'p_conga'], ['p2_snap', 'Snap', 's/snap', 'p_snap']],
+};
+for (const lane in NEW) {
+  for (const id in DRUMS[lane]) DRUMS[lane][id].old = true;
+  for (const [id, n, smp, fb, alt] of NEW[lane]) DRUMS[lane][id] = { n, smp, fb, alt, p: SP() };
+}
+
 export const FX = {
   crash: { fn: 'crash', p: { base: 330, dec: 1.3 } },
   impact: { fn: 'impact', p: {} },
@@ -63,6 +79,11 @@ export const BASS = {
   b_sub: { n: 'Sub', p: { wave: 'sine', drive: 0, tone: 380, punch: 3, pt: .05, decay: 3, glide: .1 } },
   b_reese: { n: 'Reese', p: { wave: 'reese', drive: .3, tone: 700, punch: 0, pt: .03, decay: 3, glide: .09 } },
 };
+for (const id in BASS) BASS[id].old = true;
+// 808 v3: renderizados offline con saturación sobremuestreada; se afinan a cada nota (playbackRate)
+const B8 = [['b2_sucio', '808 Sucio', 'b/sucio', 2.4], ['b2_limpio', '808 Limpio', 'b/limpio', 2.3], ['b2_quemado', '808 Quemado', 'b/quemado', 2.6], ['b2_drill', '808 Drill', 'b/drill', 3.2], ['b2_bounce', '808 Bounce', 'b/bounce', .45],
+  ['b2_knock', '808 Knock', 'b/knock', 2.2], ['b2_rage', '808 Rage', 'b/rage', 2.8], ['b2_cinta', '808 Cinta', 'b/cinta', 2.2], ['b2_grave', '808 Grave', 'b/grave', 3.5], ['b2_sub', 'Sub', 'b/sub', 3], ['b2_reese', 'Reese', 'b/reese', 3.2]];
+for (const [id, n, smp, decay] of B8) BASS[id] = { n, smp, fb: 'b_sucio', p: { kind: 'smp', drive: 0, tone: 20000, decay, glide: .07 } };
 
 // ── Instrumentos melódicos ──
 // kind: sample (piano/rhodes reales), ks (guitarra física), synth (Web Audio)
@@ -152,7 +173,7 @@ function mutateUser(preset, amt, rnd) {
 export function mutate(preset, amt = .45) {
   const seed = (Math.random() * 1e9) | 0;
   let s = seed; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  if (preset.u) return { ...preset, n: preset.n.split(' · ')[0] + ' · ' + WORDS[Math.floor(rnd() * WORDS.length)], p: mutateUser(preset, amt, rnd), seed, mut: true };
+  if (preset.u || preset.smp) return { ...preset, n: preset.n.split(' · ')[0] + ' · ' + WORDS[Math.floor(rnd() * WORDS.length)], p: mutateUser(preset, amt, rnd), seed, mut: true };
   const p = walk(preset.p, amt, rnd, '');
   if (p.kind === 'synth' && !p.fm && rnd() < .3) p.drive = Math.min(.8, (p.drive || 0) + rnd() * .4);
   const base = preset.n.split(' · ')[0];

@@ -6,6 +6,7 @@ import { FX, DRUMS, BASS, USER, LANES } from './sounds.js';
 import { eventsAt, sound, TRACKS, songBars, sectionAt, bassRoot } from './gen.js';
 import { getBytes } from './lib.js';
 import { G } from './genres.js';
+import { SND } from './snd.js';
 
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 const SETS = {
@@ -47,7 +48,7 @@ export class Engine {
   constructor() {
     this.ctx = null; this.g = null; this.playing = false; this.mode = 'loop';
     this.buf = new Map(); this.samples = {}; this.loading = {}; this.q = []; this.onstep = null; this.onend = null; this.onkick = null;
-    this.wlOk = new WeakSet(); this.ubase = new Map(); this.uload = new Map();
+    this.wlOk = new WeakSet(); this.ubase = new Map(); this.uload = new Map(); this.smp = new Map(); this.sload = new Map();
   }
 
   // ── Mis sonidos: decodifica, recorta y normaliza el sample del usuario (una vez) ──
@@ -76,6 +77,32 @@ export class Engine {
     }).catch(e => { console.warn('user sample', id, e); return null; }).finally(() => this.uload.delete(id));
     this.uload.set(id, pr); return pr;
   }
+  // ── Sonidos de serie grabados (assets/snd): se descargan al usarlos y quedan en caché ──
+  loadSmp(id) {
+    if (this.smp.has(id)) return Promise.resolve(this.smp.get(id));
+    if (this.sload.has(id)) return this.sload.get(id);
+    const m = SND[id]; if (!m) return Promise.resolve(null);
+    const pr = Promise.all(m.f.map(f => fetch(new URL(`../assets/snd/${f}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => this.decodeAny(ab)).then(b => this.trimLead(b))))
+      .then(list => { this.smp.set(id, list); this.sload.delete(id); return list; })
+      .catch(e => { console.warn('snd', id, e); this.sload.delete(id); return null; });
+    this.sload.set(id, pr); return pr;
+  }
+  // quita el relleno inicial del MP3 (el golpe empieza en la muestra 0)
+  trimLead(b) {
+    const d = b.getChannelData(0); let pk = 0; for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > pk) pk = a; }
+    let i0 = 0; const th = pk * .01; while (i0 < d.length && Math.abs(d[i0]) < th) i0++;
+    i0 = Math.max(0, i0 - Math.round(b.sampleRate * .0004)); if (i0 < 2) return b;
+    const n = b.length - i0, o = new AudioBuffer({ length: n, sampleRate: b.sampleRate, numberOfChannels: b.numberOfChannels });
+    for (let c = 0; c < b.numberOfChannels; c++) o.copyToChannel(b.getChannelData(c).subarray(i0), c);
+    return o;
+  }
+  smpRefs(p) {
+    const ids = new Set();
+    for (const l of LANES) { const s = sound(l, p.drums[l].sound); if (s.smp) { ids.add(s.smp); if (s.alt) ids.add(s.alt); } }
+    const b = sound('bass', p.bass.sound); if (b.smp) ids.add(b.smp);
+    ['fx/crash', 'fx/impact', 'fx/revcrash', 'fx/down'].forEach(i => ids.add(i));
+    return [...ids].filter(i => SND[i]);
+  }
   userRefs(p) {
     const ids = [];
     for (const l of LANES) { const s = sound(l, p.drums[l].sound); if (s.u && USER[s.u]) ids.push(s.u); }
@@ -84,13 +111,16 @@ export class Engine {
   }
   async ready(p) {
     const wl = this.wlp ? Promise.race([this.wlp, new Promise(r => setTimeout(r, 600))]) : null; // el limitador listo antes del primer golpe
-    await Promise.all([wl, ...this.userRefs(p).map(id => this.loadUser(id))]); if (this.ctx) this.warm(p);
+    await Promise.all([wl, ...this.userRefs(p).map(id => this.loadUser(id)), ...this.smpRefs(p).map(id => this.loadSmp(id))]); if (this.ctx) this.warm(p);
   }
   // golpe propio con mutación (afinación va por playbackRate; cola, tono y saturación se hornean)
   userDrum(S) {
     const base = this.ubase.get(S.u); if (!base) { this.loadUser(S.u); return null; }
-    const p = S.p; if (!((p.decay || 1) < 1) && !p.tone && !p.drive) return base;
-    const key = 'u|' + S.u + JSON.stringify(p); let b = this.buf.get(key); if (b) return b;
+    return this.bake(base, S.p, 'u|' + S.u);
+  }
+  bake(base, p, id) {
+    if (!((p.decay || 1) < 1) && !p.tone && !p.drive) return base;
+    const key = id + JSON.stringify(p); let b = this.buf.get(key); if (b) return b;
     const sr = base.sampleRate, C = base.numberOfChannels;
     const n = Math.min(base.length, Math.max(Math.round(.03 * sr), Math.round(base.length * (p.decay || 1)))), fs = Math.round(n * .35);
     const t = p.tone || 0, klp = Math.exp(-2 * Math.PI * (20000 * Math.exp(Math.min(0, t) * 2.1)) / sr), khp = Math.exp(-2 * Math.PI * (30 * Math.exp(Math.max(0, t) * 2.3)) / sr);
@@ -179,9 +209,15 @@ export class Engine {
   }
 
   // ── Buffers de batería (render JS, con caché) ──
-  drumBuf(ctx, track, ref) {
+  drumBuf(ctx, track, ref, vi, alt) {
     const s = sound(track, ref);
     if (s.u) return this.userDrum(s) || this.drumBuf(ctx, track, { id: Object.keys(DRUMS[track])[0] });
+    if (s.smp) {
+      const list = this.smp.get(alt && s.alt ? s.alt : s.smp);
+      if (list) { const i = (vi || 0) % list.length; return this.bake(list[i], s.p, 's|' + (alt ? s.alt : s.smp) + i + '|'); }
+      this.loadSmp(s.smp); if (s.alt) this.loadSmp(s.alt);
+      return this.drumBuf(ctx, track, { id: s.fb || Object.keys(DRUMS[track])[0] });
+    }
     const key = ctx.sampleRate + '|' + JSON.stringify(s.p) + (s.seed || 1);
     let b = this.buf.get(key);
     if (!b) {
@@ -219,6 +255,7 @@ export class Engine {
     if (!this.ctx) return;
     for (const l of ['kick', 'snare', 'hat', 'open', 'perc']) this.drumBuf(this.ctx, l, p.drums[l].sound);
     for (const tr of ['chords', 'mel']) { const s = sound(tr, p[tr].sound).p; if (s.kind === 'sample') this.loadSet(s.set); }
+    for (const id of this.smpRefs(p)) if (!this.smp.has(id)) this.loadSmp(id);
     for (const id of this.userRefs(p)) if (!this.ubase.has(id)) this.loadUser(id).then(() => { for (const l of ['kick', 'snare', 'hat', 'open', 'perc']) this.drumBuf(this.ctx, l, p.drums[l].sound); });
   }
 
@@ -297,18 +334,37 @@ export class Engine {
   track(R, t) { return R.g.tr[t].in; }
   keep(R, n) { if (R.src) { R.src.push(n); if (R.src.length > 600) R.src.splice(0, 200); } }
 
+  // afinación del kick al tono del beat (raíz o quinta más cercana, ±3 semitonos)
+  kickTune(R, S) {
+    const m = S.smp && SND[S.smp]; if (!m || !m.f0 || R.p.ktune === false) return 1;
+    const km = 69 + 12 * Math.log2(m.f0 / 440) + (S.p.pitch || 0);
+    let best = 0, bd = 99;
+    for (const pc of [R.p.root, (R.p.root + 7) % 12]) { let d = ((pc - km) % 12 + 18) % 12 - 6; if (Math.abs(d) < Math.abs(bd)) { bd = d; } }
+    if (Math.abs(bd) <= 3) best = bd;
+    return Math.pow(2, best / 12);
+  }
   drum(R, lane, v, t, k, rate = 1) {
-    const { ctx } = R, ref = R.p.drums[lane].sound, b = this.drumBuf(ctx, lane, ref), S = sound(lane, ref);
-    const hits = v >= 3 ? v - 1 : 1, pr = S.u && this.ubase.has(S.u) ? Math.pow(2, (S.p.pitch || 0) / 12) : 1;
+    const { ctx } = R, ref = R.p.drums[lane].sound, S = sound(lane, ref);
+    const hits = v >= 3 ? v - 1 : 1, alt = v === 2 && !!S.alt && this.smp.has(S.alt);
+    const live = (S.u && this.ubase.has(S.u)) || (S.smp && this.smp.has(alt ? S.alt : S.smp));
+    let pr = live ? Math.pow(2, (S.p.pitch || 0) / 12) : 1;
+    if (lane === 'kick' && live && S.smp) pr *= this.kickTune(R, S);
+    const mg = live && S.smp ? (SND[alt ? S.alt : S.smp].g || 1) : 1;
+    R.rr = R.rr || {};
+    const nv = live && S.smp ? this.smp.get(alt ? S.alt : S.smp).length : 1;
     for (let i = 0; i < hits; i++) {
       const tt = t + i * R.sd / hits, s = ctx.createBufferSource(), gn = ctx.createGain();
-      s.buffer = b;
-      let vel = v === 2 ? .5 : 1;
+      const n = nv > 1 ? nv : 1, vi = R.rr[lane] = n > 1 ? ((R.rr[lane] || 0) + 1 + Math.floor(Math.random() * (n - 1))) % n : 0; // nunca el mismo golpe dos veces seguidas
+      s.buffer = this.drumBuf(ctx, lane, ref, vi, alt);
+      let vel = v === 2 && !alt ? .5 : 1;
       if (hits > 1) vel = .5 + .5 * (i + 1) / hits;
       if (lane === 'hat' && hits === 1 && k % 2 === 1) vel *= .74;
       if (lane === 'hat' || lane === 'perc') vel *= 1 + (Math.random() - .5) * .14;
       s.playbackRate.value = rate * pr * (hits > 1 && lane === 'hat' ? 1 + i * .015 : 1);
-      gn.gain.value = vel; s.connect(gn); gn.connect(this.track(R, lane));
+      gn.gain.value = vel * mg * (alt ? .9 : 1);
+      if (v === 2 && !alt && live && lane !== 'kick') { const lpf = ctx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = 6500; lpf.Q.value = .5; s.connect(lpf); lpf.connect(gn); }
+      else s.connect(gn);
+      gn.connect(this.track(R, lane));
       s.start(tt); this.keep(R, s);
       if (lane === 'open') R.lastOpen = { gn, t: tt };
       if (lane === 'hat' && R.lastOpen && R.lastOpen.t < tt) { R.lastOpen.gn.gain.setTargetAtTime(0, tt, .01); R.lastOpen = null; }
@@ -323,8 +379,8 @@ export class Engine {
   }
 
   // 808 propio: se afina solo (playbackRate) a cada nota del bajo, con glides incluidos
-  bassUser(R, e, t, S, buf) {
-    const { ctx } = R, P = S.p, root = (USER[S.u] && USER[S.u].root) ?? 36, dur = e.len * R.sd;
+  bassUser(R, e, t, S, buf, root0) {
+    const { ctx } = R, P = S.p, root = root0 ?? (USER[S.u] && USER[S.u].root) ?? 36, dur = e.len * R.sd;
     if (R.lastBass) { R.lastBass.vca.gain.setTargetAtTime(0, t, .006); R.lastBass = null; }
     const off = 12 * Math.max(-2, Math.min(2, Math.round((root - bassRoot(R.p, 0)) / 12)));
     const rate = m => Math.pow(2, (m + off - root) / 12);
@@ -348,7 +404,8 @@ export class Engine {
   bass(R, e, t) {
     const S0 = sound('bass', R.p.bass.sound);
     if (S0.u) { const b = this.ubase.get(S0.u); if (b) return this.bassUser(R, e, t, S0, b); this.loadUser(S0.u); }
-    const { ctx } = R, P = S0.u ? BASS.b_sucio.p : S0.p, f = mtof(e.midi), dur = e.len * R.sd;
+    if (S0.smp) { const l = this.smp.get(S0.smp); if (l) return this.bassUser(R, e, t, S0, l[0], SND[S0.smp].root); this.loadSmp(S0.smp); }
+    const { ctx } = R, P = S0.u || S0.smp ? BASS[S0.fb || 'b_sucio'].p : S0.p, f = mtof(e.midi), dur = e.len * R.sd;
     if (R.lastBass) { R.lastBass.vca.gain.setTargetAtTime(0, t, .006); R.lastBass = null; }
     const vca = ctx.createGain(), sh = ctx.createWaveShaper(), lp = ctx.createBiquadFilter(), pre = ctx.createGain(), post = ctx.createGain();
     lp.type = 'lowpass'; lp.frequency.value = P.tone; lp.Q.value = .7;
@@ -473,7 +530,15 @@ export class Engine {
 
   fx(R, e, t) {
     const { ctx } = R, s = ctx.createBufferSource(), gn = ctx.createGain();
-    const bar = R.sd * 16;
+    const bar = R.sd * 16, sm = { crash: 'fx/crash', impact: 'fx/impact', revcrash: 'fx/revcrash', down: 'fx/down' }[e.kind], list = sm && this.smp.get(sm);
+    if (sm && !list) { this.loadSmp(sm); if (e.kind === 'revcrash' || e.kind === 'down') return; }
+    if (list) {
+      s.buffer = list[0]; gn.gain.value = { crash: .42, impact: .6, revcrash: .5, down: .32 }[e.kind];
+      s.connect(gn); gn.connect(this.track(R, 'fx')); this.keep(R, s);
+      if (e.kind === 'revcrash') { const st = t + bar - s.buffer.duration; if (st >= t) s.start(st); else s.start(t, t - st); }
+      else s.start(t);
+      return;
+    }
     s.buffer = e.kind === 'riser' ? this.fxBuf(ctx, 'riser', bar * (e.bars || 1)) : this.fxBuf(ctx, e.kind);
     gn.gain.value = e.kind === 'riser' ? .38 : e.kind === 'impact' ? .55 : .4;
     s.connect(gn); gn.connect(this.track(R, 'fx')); s.start(t); this.keep(R, s);
@@ -573,7 +638,7 @@ export class Engine {
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const oc = new OAC({ numberOfChannels: 2, length: len, sampleRate: sr });
     if (!opt.only) await this.loadWorklet(oc);
-    await Promise.all(this.userRefs(p).map(id => this.loadUser(id)));
+    await Promise.all([...this.userRefs(p).map(id => this.loadUser(id)), ...this.smpRefs(p).map(id => this.loadSmp(id))]);
     for (const tr of ['chords', 'mel']) { const s = sound(tr, p[tr].sound).p; if (s.kind === 'sample') await this.loadSet(s.set); }
     const g = this.graph(oc, p, { offline: true, stem: !!opt.only, only: opt.only });
     if (opt.only && opt.only !== 'fx') g.tr.fx.vol.gain.value = 0;

@@ -19,8 +19,12 @@ Es una web app instalable (PWA): funciona a pantalla completa y sin conexión un
 
 ## Técnica
 
-Web Audio API sin librerías. Las baterías, el 808 y los sintetizadores se generan en el propio
-dispositivo; el piano y el Rhodes usan muestras reales.
+Web Audio API sin librerías. Las baterías, la percusión, los 808 y los FX de transición son muestras
+procesadas como un kit comercial (capas de baterías reales + síntesis, saturación, transitorios y sala),
+con 3–4 variaciones por golpe (round robin), kick afinado al tono del beat y 808 que siguen cada nota.
+Se descargan solo al usarlos y quedan guardados para funcionar sin conexión. Los sonidos sintetizados
+originales siguen disponibles como «Clásicos», y los beats antiguos suenan igual que antes.
+El generador de sonidos está en `tools/build_sounds.py`.
 
 ## Créditos y licencias de las muestras
 
@@ -32,4 +36,12 @@ dispositivo; el piano y el Rhodes usan muestras reales.
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), vía
   [sfzinstruments/jlearman.jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d).
   Muestras recortadas, normalizadas y convertidas a MP3.
+- **Baterías, percusión y FX:** capas tomadas de
+  [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums),
+  [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums),
+  [Swirly Drums](https://github.com/sfzinstruments/karoryfer.swirly-drums) y
+  [Frankensnare](https://github.com/sfzinstruments/karoryfer.frankensnare) (Karoryfer Samples), y de
+  [VCSL](https://github.com/sgossner/VCSL) (Versilian Studios). Todas con licencia
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (dominio público), mezcladas con síntesis propia,
+  procesadas y convertidas a MP3.
 - **Tipografías:** Syne y Manrope, licencia SIL Open Font License 1.1.
