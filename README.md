@@ -24,7 +24,14 @@ procesadas como un kit comercial (capas de baterías reales + síntesis, saturac
 con 3–4 variaciones por golpe (round robin), kick afinado al tono del beat y 808 que siguen cada nota.
 Se descargan solo al usarlos y quedan guardados para funcionar sin conexión. Los sonidos sintetizados
 originales siguen disponibles como «Clásicos», y los beats antiguos suenan igual que antes.
-El generador de sonidos está en `tools/build_sounds.py`.
+Instrumentos reales multimuestra (cuerdas, staccato, pizzicato, arpa, flauta, saxo, metales, órgano,
+guitarras acústica y eléctrica, vibráfono, marimba, kalimba, glockenspiel y campanas), con cada zona
+afinada al cent; el piano tiene dos capas de dinámica. Sintes con unísono de fase libre, deriva analógica,
+filtro de 24 dB/oct y chorus estéreo. Reverb de estudio con decaimiento por bandas, graves en mono
+y un hueco de presencia para la voz en acordes y melodía.
+**Cualquier sonido se convierte en instrumento:** importa una nota o un chop de voz, se detecta su nota
+y se toca afinado en acordes y melodía.
+El generador de sonidos está en `tools/build_sounds.py` y `tools/build_inst.py`.
 
 ## Créditos y licencias de las muestras
 
@@ -44,4 +51,10 @@ El generador de sonidos está en `tools/build_sounds.py`.
   [VCSL](https://github.com/sgossner/VCSL) (Versilian Studios). Todas con licencia
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (dominio público), mezcladas con síntesis propia,
   procesadas y convertidas a MP3.
+- **Instrumentos:** [VSCO 2 CE](https://github.com/sgossner/VSCO-2-CE) y [VCSL](https://github.com/sgossner/VCSL)
+  (Versilian Studios: cuerdas, flauta, metales, órgano, arpa, saxo tenor, láminas y campanas),
+  [Emily Guitar](https://github.com/sfzinstruments/karoryfer.emilyguitar) (Karoryfer Samples) y la
+  Martin HD28 de Jeff Learman del [Discord SFZ GM Bank](https://github.com/sfzinstruments/Discord-SFZ-GM-Bank).
+  Todas con licencia [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); recortadas, afinadas,
+  igualadas y convertidas a MP3. La capa suave del piano es también del Salamander Grand Piano (CC BY 3.0).
 - **Tipografías:** Syne y Manrope, licencia SIL Open Font License 1.1.

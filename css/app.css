@@ -6,7 +6,7 @@
   --bg: #0b0c0e; --s1: #131519; --s2: #1b1e23; --s3: #252930; --line: #2b3038; --ink: #eef1f4; --mut: #8d949f; --dim: #5d636d;
   --acc: #ff4a3d;
   /* paleta térmica: graves cálidos, agudos fríos */
-  --kick: #ff4a3d; --bass: #ff9440; --chords: #e3c78f; --snare: #f1ede4; --perc: #b9d6c3; --mel: #7fe8d6; --hat: #9fdcff; --open: #73a9ff;
+  --kick: #ff4a3d; --bass: #ff9440; --chords: #e3c78f; --snare: #f1ede4; --perc: #b9d6c3; --mel: #7fe8d6; --hat: #9fdcff; --open: #73a9ff; --inst: #d9a6ff;
   --r: 18px; --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
   --disp: 'Syne', 'Avenir Next', 'Helvetica Neue', sans-serif;
   --ui: 'Manrope', -apple-system, 'SF Pro Text', system-ui, sans-serif;

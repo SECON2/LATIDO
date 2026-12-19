@@ -5,10 +5,10 @@ import { USER } from './sounds.js';
 import { POOL } from './gen.js';
 import { zipEntries } from './unzip.js';
 
-export const CATS = ['kick', 'snare', 'hat', 'open', 'perc', 'bass'];
-export const CAT_NAMES = { kick: 'Kick', snare: 'Caja / Clap', hat: 'Hi-hat', open: 'Open hat', perc: 'Perc', bass: '808' };
+export const CATS = ['kick', 'snare', 'hat', 'open', 'perc', 'bass', 'inst'];
+export const CAT_NAMES = { kick: 'Kick', snare: 'Caja / Clap', hat: 'Hi-hat', open: 'Open hat', perc: 'Perc', bass: '808', inst: 'Notas y voces' };
 const AUDIO = /\.(wav|wave|aif|aiff|aifc|mp3|m4a|aac|flac|caf|ogg)$/i;
-const MAXLEN = { kick: 2.5, snare: 2.5, hat: 1.5, open: 3, perc: 2.5, bass: 6 };
+const MAXLEN = { kick: 2.5, snare: 2.5, hat: 1.5, open: 3, perc: 2.5, bass: 6, inst: 6 };
 
 // ── IndexedDB ──
 let dbp = null;
@@ -43,12 +43,15 @@ export async function setCat(id, cat) {
   const m = USER[id]; if (!m) return;
   m.cat = cat;
   if (cat === 'bass' && m.root == null) m.root = 36;
+  if (cat === 'inst' && m.rsrc !== 'inst' && m.rsrc !== 'user') { // al pasarlo a instrumento, se vuelve a detectar su nota con el rango de una melodía
+    try { const a = analyze(await decode((await getBytes(id)).slice(0))); if (a) { instPitch(a); Object.assign(m, rootOf(a, m.n, 'inst')); } } catch (e) { m.root = 60; m.rsrc = 'none'; }
+  }
   await run(['meta'], 'readwrite', t => t.objectStore('meta').put(m)); syncPool();
 }
 // corrige la nota de un 808 (clase de nota 0-11), manteniendo la octava más cercana
 export async function setRoot(id, pc) {
   const m = USER[id]; if (!m) return;
-  const r = Math.round(m.root ?? 36); let best = r;
+  const r = Math.round(m.root ?? (m.cat === 'inst' ? 60 : 36)); let best = r;
   for (let c = r - 6; c <= r + 6; c++) if (((c % 12) + 12) % 12 === pc) { best = c; break; }
   m.root = best; m.rsrc = 'user';
   await run(['meta'], 'readwrite', t => t.objectStore('meta').put(m));
@@ -108,7 +111,8 @@ export async function importFiles(files, onProg = () => { }) {
         start: a.start, end: Math.min(a.end, a.start + MAXLEN[cat]), dur: Math.min(a.dur, MAXLEN[cat]), gain: a.gain,
         tags: tagsOf(it.path), added: Date.now(),
       };
-      Object.assign(m, rootOf(a, base));
+      if (cat === 'inst') instPitch(a);
+      Object.assign(m, rootOf(a, base, cat));
       await run(['meta', 'data'], 'readwrite', t => { t.objectStore('meta').put(m); t.objectStore('data').put(bytes, m.id); });
       USER[m.id] = m; seen.add(name + '|' + it.size);
       st.added++; st.cats[cat] = (st.cats[cat] || 0) + 1;
@@ -131,7 +135,9 @@ const RX = [
   ['snare', new RegExp('snare|snr|clap|clp|snap|caja|' + T('sd|sn|claps|snaps'))],
   ['perc', new RegExp('perc|shaker|shaka|conga|bongo|cowbell|cencerro|tamb|timbal|guiro|güiro|clave|woodblock|bell|triangle|cabasa|maraca|tabla|djembe|cajon|cajón|agogo|' + T('tom|toms|rim|rims|rimshot'))],
   ['bass', new RegExp('808|' + T('sub|subs|bass|bajo|reese'))],
-  ['skip', new RegExp('vocal|vox|voice|chant|adlib|ad-lib|acapella|riser|sweep|uplifter|downlifter|transition|impact|crash|cymbal|melod|guitar|piano|synth|string|brass|horn|flute|choir|ambience|atmos|texture|foley|' + T('ride|rides|keys|pad|pads|lead|leads|pluck|plucks|fx|sfx'))],
+  ['skip', new RegExp('riser|sweep|uplifter|downlifter|transition|impact|crash|cymbal|ambience|atmos|texture|foley|' + T('ride|rides|fx|sfx'))],
+  // notas sueltas y chops: se convierten en instrumento (acordes y melodía) y se afinan a cada nota
+  ['inst', new RegExp('vocal|vox|voice|chop|chant|adlib|ad-lib|acapella|melod|guitar|guitarra|piano|synth|string|cuerda|brass|horn|flute|flauta|choir|coro|' + T('keys|pad|pads|lead|leads|pluck|plucks|stab|stabs|note|nota|one ?shot|oneshot|bells?'))],
 ];
 // nombre del archivo primero; si no dice nada, la carpeta más cercana, y así hacia arriba
 function byName(path) {
@@ -187,14 +193,15 @@ function analyze(buf) {
 }
 
 // YIN sobre la parte sostenida (salta el golpe inicial, que baja de tono)
-function pitch(x, sr, s, e) {
-  const D = Math.max(1, Math.round(sr / 6000)), fs = sr / D;
+function instPitch(a) { const f = pitch(a.x, a.sr, Math.max(a.si, a.pi), a.ei, 50, 1500); a.f0 = f.f0; a.conf = f.conf; }
+function pitch(x, sr, s, e, lo = 24, hi = 300) {
+  const D = Math.max(1, Math.round(sr / (hi * 20))), fs = sr / D;
   let a0 = s + Math.round(.09 * sr); const a1 = Math.min(e, a0 + Math.round(.7 * sr));
   if (a1 - a0 < .15 * sr) a0 = Math.min(s + Math.round(.03 * sr), a1 - Math.round(.1 * sr));
   if (a1 - a0 < .08 * sr) return { f0: 0, conf: 0 };
   const len = Math.floor((a1 - a0) / D), y = new Float32Array(len);
   for (let i = 0; i < len; i++) { let v = 0; for (let j = 0; j < D; j++) v += x[a0 + i * D + j]; y[i] = v / D; }
-  const minT = Math.floor(fs / 300), maxT = Math.ceil(fs / 24), W = Math.max(maxT * 2, Math.round(.11 * fs));
+  const minT = Math.floor(fs / hi), maxT = Math.ceil(fs / lo), W = Math.max(maxT * 2, Math.round(.11 * fs));
   const d = new Float32Array(maxT + 2), est = [];
   for (let o = 0; o + W + maxT + 1 <= len; o += Math.round(W / 2)) {
     let en = 0; for (let j = o; j < o + W; j++) en += y[j] * y[j];
@@ -227,8 +234,12 @@ function noteFromName(base) {
   return ((pc % 12) + 12) % 12;
 }
 // nota raíz del 808 (MIDI con decimales). Si el análisis duda, usa la nota del nombre del archivo.
-function rootOf(a, base) {
+function rootOf(a, base, cat) {
   const nm = noteFromName(base);
+  if (cat === 'inst') { // nota de un sonido melódico (chop, nota suelta): rango de voz/instrumento
+    if (a.f0 > 45 && a.conf > .45) return { root: Math.round((69 + 12 * Math.log2(a.f0 / 440)) * 100) / 100, rsrc: 'inst' };
+    return nm != null ? { root: 60 + nm, rsrc: 'name' } : { root: 60, rsrc: 'none' };
+  }
   if (a.f0 > 20 && a.conf > .45) {
     const midi = 69 + 12 * Math.log2(a.f0 / 440);
     if (nm != null && a.conf < .7) { const r = Math.round(midi); const d = ((nm - r) % 12 + 18) % 12 - 6; if (d !== 0) return { root: r + d, rsrc: 'name' }; }

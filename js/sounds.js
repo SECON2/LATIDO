@@ -109,13 +109,46 @@ export const INST = {
   sierra: { n: 'Sierra Sucia', p: { kind: 'synth', osc: [{ w: 'sawtooth', det: -10, g: .6 }, { w: 'sawtooth', det: 10, g: .6 }], flt: { t: 'lowpass', f: 1300, q: 3, env: 2600, d: .3, s: .3 }, amp: { a: .003, d: .3, s: .6, r: .15 }, drive: .6, width: .7, gain: .28 } },
 };
 
+// ── Instrumentos reales multimuestra (assets/snd/i/*): VSCO 2 CE, VCSL, Karoryfer, Martin HD28 · todos CC0 ──
+// kind 'ms': zonas afinadas al cent; fb = sonido clásico que suena mientras se descarga
+for (const id of ['cuerdas', 'flauta', 'marimba', 'acero', 'campana', 'celesta']) INST[id].old = true;
+for (const id of ['piano', 'piano_osc', 'piano_lofi']) INST[id].p.soft = 'i/piano_p'; // capa suave para la dinámica
+const MS = (n, set, fb, p) => ({ n, fb, p: { kind: 'ms', set, tone: 16000, rel: .3, gain: 1, ...p } });
+Object.assign(INST, {
+  cuerdas2: MS('Cuerdas', 'i/cuerdas', 'cuerdas', { rel: .55, gain: 1, tone: 14000 }),
+  cuerdas_osc: MS('Cuerdas Oscuras', 'i/cuerdas', 'cuerdas', { rel: .7, gain: 1.1, tone: 2600, oct: -1 }),
+  stac: MS('Cuerdas Staccato', 'i/stac', 'cuerdas', { rel: .12, gain: .85 }),
+  pizz: MS('Pizzicato', 'i/pizz', 'pluck', { rel: .2, gain: .77 }),
+  arpa: MS('Arpa', 'i/arpa', 'nylon', { rel: .9, gain: 1.05 }),
+  flauta2: MS('Flauta', 'i/flauta', 'flauta', { rel: .22, gain: .95 }),
+  saxo: MS('Saxo', 'i/saxo', 'lead', { rel: .2, gain: .7 }),
+  metales: MS('Metales', 'i/metales', 'sierra', { rel: .12, gain: 1 }),
+  organo: MS('Órgano', 'i/organo', 'pad', { rel: .3, gain: .95 }),
+  acustica: MS('Guitarra Acústica', 'i/acustica', 'acero', { rel: .35, gain: 1.4 }),
+  electrica: MS('Guitarra Eléctrica', 'i/electrica', 'acero', { rel: .35, gain: 1.35, chorus: .45 }),
+  vibra: MS('Vibráfono', 'i/vibra', 'celesta', { rel: .9, gain: 1, trem: .18, tremR: 5.2 }),
+  marimba2: MS('Marimba', 'i/marimba', 'marimba', { rel: .3, gain: .88 }),
+  kalimba: MS('Kalimba', 'i/kalimba', 'celesta', { rel: .6, gain: 1.08 }),
+  glock: MS('Glockenspiel', 'i/glock', 'celesta', { rel: .9, gain: .61 }),
+  campanas: MS('Campanas', 'i/campanas', 'campana', { rel: 1.4, gain: .67 }),
+  // sintes nuevos: unísono con fase libre y deriva analógica, filtro de 24 dB/oct, chorus
+  supersaw: { n: 'Supersaw', p: { kind: 'synth', osc: [{ w: 'sawtooth', g: 1 }], uni: 7, spread: 26, drift: 1, flt: { t: 'lowpass', f: 2400, q: .9, env: 4200, d: .45, s: .55, slope: 24 }, amp: { a: .004, d: .3, s: .85, r: .28 }, width: 1, gain: .32 } },
+  moog: { n: 'Pluck Analógico', p: { kind: 'synth', osc: [{ w: 'sawtooth', g: .75 }, { w: 'square', oct: -1, g: .4 }], uni: 2, spread: 7, drift: 1, flt: { t: 'lowpass', f: 260, q: 7, env: 4600, d: .2, s: .04, slope: 24 }, amp: { a: .002, d: .55, s: 0, r: .2 }, width: .5, gain: .62 } },
+  pad_ana: { n: 'Pad Analógico', p: { kind: 'synth', osc: [{ w: 'sawtooth', g: 1 }, { w: 'square', det: 6, g: .35 }], uni: 3, spread: 10, drift: 1, flt: { t: 'lowpass', f: 850, q: 1.6, env: 900, a: .8, d: 1.6, s: .5, slope: 24 }, amp: { a: .5, d: 1, s: .9, r: 1.2 }, width: 1, gain: .22, chorus: .6 } },
+  rage: { n: 'Lead Rage', p: { kind: 'synth', osc: [{ w: 'sawtooth', g: 1 }], uni: 5, spread: 22, drift: 1, flt: { t: 'lowpass', f: 3000, q: 1.2, env: 2400, d: .2, s: .7, slope: 24 }, amp: { a: .003, d: .2, s: .8, r: .16 }, drive: .7, width: .9, gain: .17 } },
+  keys_fm: { n: 'Piano Eléctrico FM', p: { kind: 'synth', fm: { ratio: 1, index: 1.8, decay: .55 }, amp: { a: .002, d: 1.8, s: 0, r: .45 }, gain: .33, chorus: .5 } },
+});
+
 // Grupos para el selector
 export const INST_GROUPS = [
-  ['Teclas', ['piano', 'piano_osc', 'piano_lofi', 'rhodes', 'rhodes_seda']],
-  ['Cuerdas', ['nylon', 'acero', 'cuerdas']],
-  ['Sintes', ['pluck', 'pluck_vidrio', 'lead', 'sierra']],
-  ['Brillo', ['campana', 'celesta', 'marimba', 'flauta']],
-  ['Atmósfera', ['pad', 'pad_osc', 'coro']],
+  ['Teclas', ['piano', 'piano_osc', 'piano_lofi', 'rhodes', 'rhodes_seda', 'keys_fm', 'organo']],
+  ['Cuerdas', ['cuerdas2', 'cuerdas_osc', 'stac', 'pizz', 'arpa']],
+  ['Guitarras', ['acustica', 'electrica', 'nylon']],
+  ['Vientos', ['flauta2', 'saxo', 'metales']],
+  ['Láminas y campanas', ['vibra', 'marimba2', 'kalimba', 'glock', 'campanas']],
+  ['Sintes', ['pluck', 'moog', 'pluck_vidrio', 'supersaw', 'rage', 'lead', 'sierra']],
+  ['Atmósfera', ['pad', 'pad_ana', 'pad_osc', 'coro']],
+  ['Clásicos', ['cuerdas', 'flauta', 'acero', 'marimba', 'campana', 'celesta']],
 ];
 
 // ── Mutación ──
@@ -151,6 +184,7 @@ export const USER = {};
 export function userSound(track, id) {
   const m = USER[id]; if (!m) return null;
   if (track === 'bass') return { n: m.n, u: id, p: { kind: 'user', drive: 0, tone: 20000, decay: Math.max(.25, Math.min(3.5, m.dur || 2)), glide: .07 } };
+  if (track === 'chords' || track === 'mel') return { n: m.n, u: id, p: { kind: 'user', pitch: 0, decay: 1, tone: 0, drive: 0, rel: .25, gain: .55 } };
   return { n: m.n, u: id, p: { kind: 'user', pitch: 0, decay: 1, tone: 0, drive: 0 } };
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

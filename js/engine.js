@@ -1,8 +1,8 @@
 // LATIDO · engine.js — motor de audio (Web Audio puro, sin librerías)
 // Programador con lookahead en un Worker, mezcla por pistas, master con glue + saturación + limitador,
 // y el mismo grafo sirve para el render offline (exportar WAV / stems).
-import { renderDrum, pluckString, impulse, vinyl, riser } from './dsp.js';
-import { FX, DRUMS, BASS, USER, LANES } from './sounds.js';
+import { renderDrum, pluckString, hall, vinyl, riser } from './dsp.js';
+import { FX, DRUMS, BASS, USER, LANES, INST } from './sounds.js';
 import { eventsAt, sound, TRACKS, songBars, sectionAt, bassRoot } from './gen.js';
 import { getBytes } from './lib.js';
 import { G } from './genres.js';
@@ -83,9 +83,21 @@ export class Engine {
     if (this.sload.has(id)) return this.sload.get(id);
     const m = SND[id]; if (!m) return Promise.resolve(null);
     const pr = Promise.all(m.f.map(f => fetch(new URL(`../assets/snd/${f}`, import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => this.decodeAny(ab)).then(b => this.trimLead(b))))
-      .then(list => { this.smp.set(id, list); this.sload.delete(id); return list; })
+      .then(list => { this.smp.set(id, list); this.sload.delete(id); if (id.startsWith('i/')) this.evict(id); return list; })
       .catch(e => { console.warn('snd', id, e); this.sload.delete(id); return null; });
     this.sload.set(id, pr); return pr;
+  }
+  evict(keep) {
+    this.iuse = (this.iuse || []).filter(i => i !== keep); this.iuse.push(keep);
+    const busy = new Set(this.p ? this.smpRefs(this.p) : []);
+    while (this.iuse.length > 6) { const i = this.iuse.findIndex(x => !busy.has(x) && x !== keep); if (i < 0) break; this.smp.delete(this.iuse[i]); this.iuse.splice(i, 1); }
+  }
+  // zona más cercana de un instrumento multimuestra (si empata, mejor bajar que subir)
+  zoneOf(id, midi) {
+    const list = this.smp.get(id), m = SND[id]; if (!list || !m) return null;
+    let bi = 0, bd = 1e9;
+    for (let i = 0; i < m.n.length; i++) { const d = Math.abs(m.n[i] - midi) + (m.n[i] < midi ? .1 : 0); if (d < bd) { bd = d; bi = i; } }
+    return { buf: list[bi], rate: Math.pow(2, (midi - m.n[bi]) / 12), g: m.g || 1 };
   }
   // quita el relleno inicial del MP3 (el golpe empieza en la muestra 0)
   trimLead(b) {
@@ -100,13 +112,14 @@ export class Engine {
     const ids = new Set();
     for (const l of LANES) { const s = sound(l, p.drums[l].sound); if (s.smp) { ids.add(s.smp); if (s.alt) ids.add(s.alt); } }
     const b = sound('bass', p.bass.sound); if (b.smp) ids.add(b.smp);
+    for (const tr of ['chords', 'mel']) { const P = sound(tr, p[tr].sound).p; if (P.kind === 'ms') ids.add(P.set); if (P.soft) ids.add(P.soft); }
     ['fx/crash', 'fx/impact', 'fx/revcrash', 'fx/down'].forEach(i => ids.add(i));
     return [...ids].filter(i => SND[i]);
   }
   userRefs(p) {
     const ids = [];
     for (const l of LANES) { const s = sound(l, p.drums[l].sound); if (s.u && USER[s.u]) ids.push(s.u); }
-    const b = sound('bass', p.bass.sound); if (b.u && USER[b.u]) ids.push(b.u);
+    for (const t of ['bass', 'chords', 'mel']) { const b = sound(t, p[t].sound); if (b.u && USER[b.u]) ids.push(b.u); }
     return ids;
   }
   async ready(p) {
@@ -192,7 +205,7 @@ export class Engine {
     return this.irs[ctx.sampleRate] || (this.irs[ctx.sampleRate] = this.makeIR(ctx));
   }
   makeIR(ctx) {
-    const [l, r] = impulse(ctx.sampleRate, 2.3, 11, .55);
+    const [l, r] = hall(ctx.sampleRate);
     const b = ctx.createBuffer(2, l.length, ctx.sampleRate); b.copyToChannel(l, 0); b.copyToChannel(r, 1); return b;
   }
   makeNoise(ctx) { const n = ctx.sampleRate * 2, b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; return b; }
@@ -267,7 +280,12 @@ export class Engine {
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 26; hp.Q.value = .6;
     const mud = ctx.createBiquadFilter(); mud.type = 'peaking'; mud.frequency.value = 280; mud.Q.value = .9; mud.gain.value = -1.5;
     const air = ctx.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 7500; air.gain.value = 2.5;
-    g.sum.connect(g.sec); g.sec.connect(mud); mud.connect(air); air.connect(hp);
+    // graves en mono (< 120 Hz): el lateral se filtra y se resta, el 808 y el kick quedan centrados y firmes
+    const spl = ctx.createChannelSplitter(2), mrg = ctx.createChannelMerger(2), side = ctx.createGain(), sl = ctx.createBiquadFilter(), L2 = gn(), R2 = gn(), nL = gn(-1), half = gn(.5), nhalf = gn(-.5);
+    side.channelCount = 1; side.channelCountMode = 'explicit'; sl.type = 'lowpass'; sl.frequency.value = 120; sl.Q.value = .5;
+    g.sum.connect(spl); spl.connect(half, 0); spl.connect(nhalf, 1); half.connect(side); nhalf.connect(side); side.connect(sl);
+    spl.connect(L2, 0); spl.connect(R2, 1); sl.connect(nL); nL.connect(L2); sl.connect(R2);
+    L2.connect(mrg, 0, 0); R2.connect(mrg, 0, 1); mrg.connect(g.sec); g.sec.connect(mud); mud.connect(air); air.connect(hp);
     if (opt.stem) { hp.connect(g.out); }
     else {
       g.trim = gn(.5);
@@ -296,7 +314,16 @@ export class Engine {
       const T = { in: gn(), duck: gn(), vol: gn(), pan: ctx.createStereoPanner(), rs: gn(0), ds: gn(0) };
       T.pan.pan.value = PAN[t] || 0;
       let head = T.in;
-      if (t === 'mel' || t === 'chords') { T.flt = ctx.createBiquadFilter(); T.flt.type = 'lowpass'; T.flt.frequency.value = 20000; T.flt.Q.value = .4; head.connect(T.flt); head = T.flt; }
+      if (t === 'mel' || t === 'chords') {
+        T.flt = ctx.createBiquadFilter(); T.flt.type = 'lowpass'; T.flt.frequency.value = 20000; T.flt.Q.value = .4; head.connect(T.flt); head = T.flt;
+        // hueco para la voz: −1.5 dB en la zona de presencia, la voz entra sin pelearse con el beat
+        const voc = ctx.createBiquadFilter(); voc.type = 'peaking'; voc.frequency.value = 2900; voc.Q.value = .9; voc.gain.value = t === 'chords' ? -1.8 : -1; head.connect(voc); head = voc;
+        // chorus estéreo analógico (dos líneas moduladas); su mezcla depende del instrumento
+        const dL = ctx.createDelay(.05), dR = ctx.createDelay(.05), l1 = ctx.createOscillator(), l2 = ctx.createOscillator(), a1 = gn(.0021), a2 = gn(.0027), pL = ctx.createStereoPanner(), pR = ctx.createStereoPanner();
+        dL.delayTime.value = .012; dR.delayTime.value = .0165; l1.frequency.value = .41; l2.frequency.value = .29; pL.pan.value = -1; pR.pan.value = 1;
+        l1.connect(a1); a1.connect(dL.delayTime); l2.connect(a2); a2.connect(dR.delayTime); l1.start(); l2.start();
+        T.cw = gn(0); head.connect(dL); head.connect(dR); dL.connect(pL); dR.connect(pR); pL.connect(T.cw); pR.connect(T.cw); T.cw.connect(T.duck);
+      }
       head.connect(T.duck); T.duck.connect(T.vol); T.vol.connect(T.pan); T.pan.connect(g.sum); T.vol.connect(T.rs); T.rs.connect(g.rev); T.vol.connect(T.ds); T.ds.connect(g.dly);
       g.tr[t] = T;
     }
@@ -315,6 +342,7 @@ export class Engine {
       T.vol.gain.setTargetAtTime(on ? volGain(mx.v) : 0, now, .015);
       T.rs.gain.value = (mx.rev || 0) * (.4 + m.space * 1.2);
       T.ds.gain.value = t === 'mel' ? (.08 + m.space * .2) : 0;
+      if (T.cw) T.cw.gain.value = (sound(t, p[t].sound).p.chorus || 0) * .7;
     }
     g.tr.fx.vol.gain.value = opt.only && opt.only !== 'fx' ? 0 : .7;
     g.revRet.gain.value = .5 + m.space * .7;
@@ -431,21 +459,36 @@ export class Engine {
     R.lastBass = { vca, end };
   }
 
-  note(R, tr, midi, t, dur, vel, pan = 0) {
-    const P = sound(tr, R.p[tr].sound).p;
+  note(R, tr, midi, t, dur, vel, pan = 0) { const S = sound(tr, R.p[tr].sound); return this.voice(R, tr, S, midi, t, dur, vel, pan); }
+  voice(R, tr, S, midi, t, dur, vel, pan = 0) {
+    const P = S.p, TRI = { osc: [{ w: 'triangle', g: 1 }], amp: { a: .003, d: .6, s: .3, r: .3 }, gain: .4 };
     if (P.kind === 'synth') return this.synth(R, tr, P, midi, t, dur, vel, pan);
-    const { ctx } = R; let buf, rate = 1, off = 0;
+    const { ctx } = R; let buf, rate = 1, off = 0, zg = 1, tone = P.tone || 18000;
     if (P.kind === 'ks') buf = this.ksBuf(ctx, P, midi);
-    else {
-      const set = this.samples[P.set];
-      if (!set) { this.loadSet(P.set); return this.synth(R, tr, { osc: [{ w: 'triangle', g: 1 }], amp: { a: .003, d: .6, s: .3, r: .3 }, gain: .4 }, midi, t, dur, vel); }
-      let best = set[0]; for (const s of set) if (Math.abs(s.m - midi) < Math.abs(best.m - midi)) best = s;
-      buf = best.buf; rate = Math.pow(2, (midi - best.m) / 12); off = best.off;
+    else if (P.kind === 'ms') {
+      const z = this.zoneOf(P.set, midi);
+      if (!z) { this.loadSmp(P.set); const F = INST[S.fb]; return F && F.p.kind !== 'ms' ? this.voice(R, tr, F, midi, t, dur, vel, pan) : this.synth(R, tr, TRI, midi, t, dur, vel, pan); }
+      buf = z.buf; rate = z.rate; zg = z.g;
+    } else if (P.kind === 'user') { // cualquier sonido propio convertido en instrumento: se afina a cada nota
+      const b0 = this.ubase.get(S.u); if (!b0) { this.loadUser(S.u); return this.synth(R, tr, TRI, midi, t, dur, vel, pan); }
+      buf = this.bake(b0, { decay: P.decay, tone: P.tone, drive: P.drive }, 'ui|' + S.u); tone = 18000;
+      const m = USER[S.u], root = m && m.root != null ? m.root : 60, ctr = tr === 'mel' ? 72 : 62, r0 = root + 12 * Math.round((ctr - root) / 12);
+      rate = Math.pow(2, (midi - r0 + (P.pitch || 0)) / 12);
+    } else {
+      const z = P.soft && vel < .62 ? this.zoneOf(P.soft, midi) : null; // capa suave: el piano cambia de color con la fuerza
+      if (z) { buf = z.buf; rate = z.rate; zg = z.g; }
+      else {
+        if (P.soft && !this.smp.has(P.soft)) this.loadSmp(P.soft);
+        const set = this.samples[P.set];
+        if (!set) { this.loadSet(P.set); return this.synth(R, tr, TRI, midi, t, dur, vel, pan); }
+        let best = set[0]; for (const s of set) if (Math.abs(s.m - midi) < Math.abs(best.m - midi)) best = s;
+        buf = best.buf; rate = Math.pow(2, (midi - best.m) / 12); off = best.off;
+      }
     }
     const s = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), vca = ctx.createGain();
     s.buffer = buf; s.playbackRate.value = rate;
-    lp.type = 'lowpass'; lp.frequency.value = Math.min(18000, P.tone * (.4 + .6 * vel) * (1 + (midi - 60) / 48)); lp.Q.value = .5;
-    const peak = Math.pow(vel, 1.4) * (P.gain || 1);
+    lp.type = 'lowpass'; lp.frequency.value = Math.min(18000, tone * (.4 + .6 * vel) * (1 + (midi - 60) / 48)); lp.Q.value = .5;
+    const peak = Math.pow(vel, 1.4) * (P.gain || 1) * zg;
     vca.gain.setValueAtTime(0, t); vca.gain.linearRampToValueAtTime(peak, t + .003);
     vca.gain.setTargetAtTime(0, t + dur, (P.rel || .3) / 3);
     s.connect(lp); lp.connect(vca);
@@ -470,13 +513,15 @@ export class Engine {
     let dest = vca, end = t + dur + rel * 2.5;
     let fx = null;
     if (P.drive) { const sh = ctx.createWaveShaper(); sh.curve = satCurve(1 + P.drive * 4); sh.connect(vca); dest = sh; }
-    if (P.flt) {
-      const F = P.flt, fl = ctx.createBiquadFilter(); fl.type = F.t || 'lowpass'; fl.Q.value = F.q || .7;
-      const base = F.f * (1 + (midi - 60) / 60), pk = base + (F.env || 0) * vel, sus = base + (F.env || 0) * (F.s || 0) * vel;
-      fl.frequency.setValueAtTime(base, t); fl.frequency.linearRampToValueAtTime(Math.min(18000, pk), t + Math.min(F.a || .003, dur));
-      fl.frequency.setTargetAtTime(Math.min(18000, sus), t + Math.min(F.a || .003, dur), (F.d || .2) / 3);
-      fl.frequency.setTargetAtTime(base, t + dur, rel / 3);
-      fl.connect(dest); dest = fl;
+    if (P.flt) { // slope 24 = dos etapas (24 dB/oct, carácter de filtro analógico en escalera)
+      const F = P.flt, base = F.f * (1 + (midi - 60) / 60), pk = base + (F.env || 0) * vel, sus = base + (F.env || 0) * (F.s || 0) * vel;
+      for (let k = 0; k < (F.slope === 24 ? 2 : 1); k++) {
+        const fl = ctx.createBiquadFilter(); fl.type = F.t || 'lowpass'; fl.Q.value = k ? .6 : (F.q || .7);
+        fl.frequency.setValueAtTime(base, t); fl.frequency.linearRampToValueAtTime(Math.min(18000, pk), t + Math.min(F.a || .003, dur));
+        fl.frequency.setTargetAtTime(Math.min(18000, sus), t + Math.min(F.a || .003, dur), (F.d || .2) / 3);
+        fl.frequency.setTargetAtTime(base, t + dur, rel / 3);
+        fl.connect(dest); dest = fl;
+      }
     }
     if (P.formant) {
       const pre = ctx.createGain(); pre.gain.value = 1;
@@ -499,10 +544,14 @@ export class Engine {
       oscs.push(car, mod);
     } else {
       const n = P.uni || 1, w = P.width || 0;
+      let drift = null; // deriva analógica: el tono respira muy despacio
+      if (P.drift) { const dl = ctx.createOscillator(); drift = ctx.createGain(); dl.frequency.value = .12 + Math.random() * .3; drift.gain.value = 3.5 * P.drift; dl.connect(drift); oscs.push(dl); }
       for (const L of P.osc || [{ w: 'sawtooth', g: 1 }]) {
         for (let u = 0; u < n; u++) {
           const o = ctx.createOscillator(), og = ctx.createGain();
           o.type = L.w; o.frequency.value = f * Math.pow(2, L.oct || 0);
+          if (n > 1) o.ph = Math.random() / o.frequency.value; // fase libre por voz: unísono ancho sin «flanger» al atacar
+          if (drift) drift.connect(o.detune);
           const sp = n > 1 ? (u / (n - 1) * 2 - 1) : 0;
           o.detune.value = (L.det || 0) + sp * (P.spread || 0) + (Math.random() - .5) * 3;
           og.gain.value = (L.g ?? 1) / Math.sqrt(n);
@@ -525,7 +574,7 @@ export class Engine {
     vca.gain.setTargetAtTime(0, t + dur, rel / 3);
     if (pan) { const pn = ctx.createStereoPanner(); pn.pan.value = pan; vca.connect(pn); pn.connect(this.track(R, tr)); }
     else vca.connect(this.track(R, tr));
-    for (const o of oscs) { o.start(t); o.stop(end); this.keep(R, o); }
+    for (const o of oscs) { o.start(o.ph ? Math.max(ctx.currentTime, t - o.ph) : t); o.stop(end); this.keep(R, o); }
   }
 
   fx(R, e, t) {

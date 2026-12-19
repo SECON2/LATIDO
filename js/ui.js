@@ -6,7 +6,7 @@ import { DRUMS, BASS, INST, INST_GROUPS, LANES, LANE_NAMES, mutate, USER } from 
 import { CATS, CAT_NAMES, loadLibrary, importFiles, byCat, libCount, setCat, setRoot, removeSamples } from './lib.js';
 import { wav, midi, share } from './export.js';
 
-const VERSION = '2.5';
+const VERSION = '2.6';
 const E = new Engine();
 const $ = s => document.querySelector(s);
 const TR = M.TRACKS;
@@ -141,7 +141,7 @@ const sndRow = t => {
   const s = M.sound(t, ref(t));
   return `<div class="snd"><b>${esc(s.n)}<small>${s.u ? (s.mut ? 'Mi sonido · mutado' : t === 'bass' ? 'Mi 808 · ' + noteLbl(USER[s.u]) : 'Mi sonido') : s.mut ? 'Timbre mutado' : 'Sonido'}</small></b><button class="btn" data-act="mutate" data-t="${t}">${I.spark}Mutar</button><button class="btn" data-act="pick" data-t="${t}">Cambiar</button></div>`;
 };
-const noteLbl = m => { if (!m) return ''; const r = Math.round(m.root ?? 36); return `${M.NOTES[((r % 12) + 12) % 12]}${Math.floor(r / 12) - 1}${m.rsrc === 'none' ? ' (sin detectar)' : ''}`; };
+const noteLbl = m => { if (!m) return ''; const r = Math.round(m.root ?? (m.cat === 'inst' ? 60 : 36)); return `${M.NOTES[((r % 12) + 12) % 12]}${Math.floor(r / 12) - 1}${m.rsrc === 'none' ? ' (sin detectar)' : ''}`; };
 const mb = b => b > 1048576 ? (b / 1048576).toFixed(0) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 const volRow = t => slider('vol-' + t, 'Volumen', S.p.mix[t].v, 0, 1, .01, 'vol', t, Math.round(S.p.mix[t].v * 100), `var(--${t})`);
 
@@ -198,11 +198,11 @@ const SHEETS = {
     let html = head('Sonido · ' + LANE_NAMES[t], 'Toca para escuchar y elegir', t === 'chords' || t === 'mel' || t === 'bass' ? t : 'drums');
     if (cur.p) html += `<div class="grp">Ahora</div><div class="list"><div class="item on" style="--c:var(--${t})"><b>${esc(cur.n)}<small>Timbre mutado</small></b><span class="tag">Actual</span></div></div>`;
     html += `<div class="row" style="margin:10px 0 2px"><button class="btn hot wide" data-act="mutate" data-t="${t}">${I.spark}Mutar: timbre nuevo</button></div>`;
-    if (LANES.includes(t) || t === 'bass') {
-      const mine = byCat(t), cap = 40;
+    if (LANES.includes(t) || t === 'bass' || t === 'chords' || t === 'mel') {
+      const c = t === 'chords' || t === 'mel' ? 'inst' : t, mine = byCat(c), cap = 40;
       html += `<div class="grp">Mis sonidos${mine.length ? ' · ' + mine.length : ''}</div>`;
-      if (mine.length) html += `<div class="list">${mine.slice(0, cap).map(m => { const on = !cur.p && cur.id === m.id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${esc(m.id)}"><b>${esc(m.n)}${t === 'bass' ? `<small>Nota ${noteLbl(m)} · se afina sola</small>` : ''}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; }).join('')}</div>`;
-      html += `<div class="row" style="margin-top:8px"><button class="btn wide" data-act="openlib" data-c="${t}">${I.wave}${mine.length > cap ? `Ver los ${mine.length}` : mine.length ? 'Gestionar e importar' : 'Importar mis sonidos (kits, 808…)'}</button></div>`;
+      if (mine.length) html += `<div class="list">${mine.slice(0, cap).map(m => { const on = !cur.p && cur.id === m.id; return `<button class="item ${on ? 'on' : ''}" style="--c:var(--${t})" data-act="setsnd" data-id="${esc(m.id)}"><b>${esc(m.n)}${t === 'bass' || c === 'inst' ? `<small>Nota ${noteLbl(m)} · se afina sola</small>` : ''}</b>${on ? '<span class="tag">Actual</span>' : ''}</button>`; }).join('')}</div>`;
+      html += `<div class="row" style="margin-top:8px"><button class="btn wide" data-act="openlib" data-c="${c}">${I.wave}${mine.length > cap ? `Ver los ${mine.length}` : mine.length ? 'Gestionar e importar' : c === 'inst' ? 'Convertir un sonido en instrumento (nota, chop de voz…)' : 'Importar mis sonidos (kits, 808…)'}</button></div>`;
     }
     html += `<div class="grp">Recomendados para ${g.name}</div><div class="list">${rec.map(item).join('')}</div>`;
     if (t === 'chords' || t === 'mel') html += INST_GROUPS.map(([n, ids]) => { const r = ids.filter(i => !rec.includes(i)); return r.length ? `<div class="grp">${n}</div><div class="list">${r.map(item).join('')}</div>` : ''; }).join('');
@@ -272,12 +272,12 @@ const SHEETS = {
     if (imp) h += `<div class="lbl">Importando… <span id="imppct">${imp.i}/${imp.n}</span></div><div class="bar"><i id="impbar" style="width:${imp.n ? imp.i / imp.n * 100 : 0}%"></i></div><p class="note" id="impname">${esc(imp.name)}</p>`;
     else h += `<label class="btn hot wide imp">${I.plus}Importar sonidos<input type="file" id="imp-in" multiple aria-label="Importar sonidos"></label>
       <p class="note">WAV, MP3, AIFF o un ZIP. Para una carpeta entera: en Archivos, mantén pulsada la carpeta → Comprimir, y elige el ZIP. Se ordenan solos, se igualan de volumen y los 808 se afinan al tono de cada beat.</p>`;
-    if (r) h += `<div class="res"><b>${r.added ? `${r.added} sonidos añadidos` : 'No se añadió ningún sonido'}</b><small>${CATS.filter(c => r.cats[c]).map(c => `${CAT_NAMES[c]}: ${r.cats[c]}`).join(' · ')}${r.skipped ? `${r.added ? ' · ' : ''}${r.skipped} descartados (loops, voces, FX o melodías)` : ''}${r.dup ? ` · ${r.dup} ya estaban` : ''}${r.bad ? ` · ${r.bad} no se pudieron leer` : ''}</small></div>`;
+    if (r) h += `<div class="res"><b>${r.added ? `${r.added} sonidos añadidos` : 'No se añadió ningún sonido'}</b><small>${CATS.filter(c => r.cats[c]).map(c => `${CAT_NAMES[c]}: ${r.cats[c]}`).join(' · ')}${r.skipped ? `${r.added ? ' · ' : ''}${r.skipped} descartados (loops, FX o demasiado largos)` : ''}${r.dup ? ` · ${r.dup} ya estaban` : ''}${r.bad ? ` · ${r.bad} no se pudieron leer` : ''}</small></div>`;
     if (!n) return h;
     h += `<div class="toggle"><b>Usar en ideas nuevas<small>Los beats nuevos eligen kick, caja, hats, perc y 808 de aquí</small></b><button class="sw ${M.POOL.use ? 'on' : ''}" data-act="libuse" aria-label="Usar en ideas nuevas"></button></div>
       ${inStudio ? `<div class="row" style="margin:4px 0 12px"><button class="btn wide" data-act="libkit">${I.dice}Kit al azar de mis sonidos en este beat</button></div>` : ''}
       <div class="tabs">${CATS.map(c => `<button class="tab ${c === cat ? 'on' : ''}" style="--c:var(--${c})" data-act="libcat" data-c="${c}"><i></i>${CAT_NAMES[c]}<small>${byCat(c).length}</small></button>`).join('')}</div>
-      <div class="list">${list.map(m => `<div class="item" style="--c:var(--${cat})"><button class="grow" data-act="libplay" data-id="${esc(m.id)}"><b>${esc(m.n)}<small>${cat === 'bass' ? 'Nota ' + noteLbl(m) : m.dur.toFixed(2) + ' s'}${m.path ? ' · ' + esc(m.path.split('/').pop()) : ''}</small></b></button>${cat === 'bass' ? `<select data-ur="${esc(m.id)}" aria-label="Nota del 808">${M.NOTES.map((x, i) => `<option value="${i}" ${Math.round(m.root ?? 36) % 12 === i ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<select data-uc="${esc(m.id)}" aria-label="Categoría">${CATS.map(c => `<option value="${c}" ${c === m.cat ? 'selected' : ''}>${CAT_NAMES[c]}</option>`).join('')}<option value="del">Borrar…</option></select></div>`).join('') || '<p class="empty">Nada en esta categoría.</p>'}</div>
+      <div class="list">${list.map(m => `<div class="item" style="--c:var(--${cat})"><button class="grow" data-act="libplay" data-id="${esc(m.id)}"><b>${esc(m.n)}<small>${cat === 'bass' || cat === 'inst' ? 'Nota ' + noteLbl(m) : m.dur.toFixed(2) + ' s'}${m.path ? ' · ' + esc(m.path.split('/').pop()) : ''}</small></b></button>${cat === 'bass' || cat === 'inst' ? `<select data-ur="${esc(m.id)}" aria-label="Nota">${M.NOTES.map((x, i) => `<option value="${i}" ${(((Math.round(m.root ?? (cat === 'inst' ? 60 : 36)) % 12) + 12) % 12) === i ? 'selected' : ''}>${x}</option>`).join('')}</select>` : ''}<select data-uc="${esc(m.id)}" aria-label="Categoría">${CATS.map(c => `<option value="${c}" ${c === m.cat ? 'selected' : ''}>${CAT_NAMES[c]}</option>`).join('')}<option value="del">Borrar…</option></select></div>`).join('') || '<p class="empty">Nada en esta categoría.</p>'}</div>
       <p class="note">Toca un sonido para escucharlo. Si alguno cayó en otra categoría, cámbialo en su menú. En los 808 puedes corregir la nota.</p>
       <div class="row" style="margin-top:12px"><button class="btn" data-act="libclear">${I.trash}Borrar todos</button></div>`;
     return h;
@@ -506,7 +506,7 @@ const A = {
   },
   clear(el) { const t = el.dataset.t; edit(p => { if (LANES.includes(t)) p.drums[t].steps = Array(16).fill(0); else if (t === 'bass') p.bass.steps = Array(16).fill(0); else p.mel.notes = []; }); },
   pick(el) { S.pick = el.dataset.t; openSheet('pick'); },
-  async setsnd(el) { const t = S.pick, id = el.dataset.id; if (id.startsWith('u:')) { E.unlock(); await E.loadUser(id); } edit(p => setRef(p, t, { id }), true); preview(t); },
+  async setsnd(el) { const t = S.pick, id = el.dataset.id; E.unlock(); if (id.startsWith('u:')) await E.loadUser(id); edit(p => setRef(p, t, { id }), true); await E.ready(S.p); preview(t); },
   lib() { S.libBack = null; S.impRes = null; openSheet('lib'); },
   openlib(el) { S.libCat = el.dataset.c; S.libBack = 'pick'; S.impRes = null; openSheet('lib'); },
   libcat(el) { S.libCat = el.dataset.c; renderSheet(); },

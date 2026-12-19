@@ -318,6 +318,37 @@ export function impulse(sr, sec = 2.2, seed = 11, bright = 0.6) {
   return chans;
 }
 
+// Reverb de estudio: reflexiones tempranas estéreo + cola difusa con decaimiento por bandas
+// (los graves duran más, los agudos se apagan antes, como una sala real) y densidad creciente.
+export function hall(sr, sec = 2.4, seed = 23) {
+  const pre = Math.floor(0.016 * sr), n = Math.floor(sec * sr), chans = [];
+  const t60 = [sec * 1.0, sec * 0.78, sec * 0.38]; // grave, medio, agudo
+  for (let c = 0; c < 2; c++) {
+    const R = rng(seed + c * 7919), o = new Float32Array(n + pre);
+    // tres bandas de ruido con su propio decaimiento
+    const bands = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+    const lo = new BQ('lp', 380, 0.6, sr), hiA = new BQ('hp', 380, 0.6, sr), hiB = new BQ('lp', 3600, 0.6, sr), top = new BQ('hp', 3600, 0.6, sr);
+    for (let i = 0; i < n; i++) {
+      const w = R() * 2 - 1, t = i / sr;
+      const build = 1 - Math.exp(-t / 0.035); // la densidad crece en los primeros ms
+      bands[0][i] = lo.p(w) * Math.exp(-6.9 * t / t60[0]) * build;
+      bands[1][i] = hiB.p(hiA.p(w)) * Math.exp(-6.9 * t / t60[1]) * build;
+      bands[2][i] = top.p(w) * Math.exp(-6.9 * t / t60[2]) * build * 0.8;
+    }
+    for (let i = 0; i < n; i++) o[i + pre] = bands[0][i] * 0.9 + bands[1][i] + bands[2][i];
+    // reflexiones tempranas (distintas en cada lado: imagen ancha)
+    const er = [[.0043, .62], [.0081, .5], [.0127, .44], [.0171, .38], [.0236, .33], [.0298, .28], [.0365, .24], [.0447, .2], [.0531, .17], [.0642, .13]];
+    for (const [t, g] of er) { const d = Math.floor((t * (c ? 1.13 : 1) + c * 0.0017) * sr); if (d < o.length) o[d] += g * (R() < .5 ? -1 : 1) * 2.2; }
+    filt(o, 'hp', 140, 0.7, sr); filt(o, 'lp', 12000, 0.6, sr);
+    chans.push(o);
+  }
+  // misma energía total que la reverb anterior: los envíos ya mezclados no cambian de nivel
+  const ref = impulse(sr, 2.3, 11, .55); let er0 = 0, er1 = 0;
+  for (let c = 0; c < 2; c++) { for (const v of ref[c]) er0 += v * v; for (const v of chans[c]) er1 += v * v; }
+  const g = Math.sqrt(er0 / er1); for (const ch of chans) for (let i = 0; i < ch.length; i++) ch[i] *= g;
+  return chans;
+}
+
 // ───────────────────────── VINILO ─────────────────────────
 export function vinyl(sr, sec = 4, seed = 5) {
   const R = rng(seed), n = Math.floor(sec * sr), o = new Float32Array(n);

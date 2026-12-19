@@ -1,11 +1,13 @@
 # LATIDO · tools/build_sounds.py — construye la batería, percusión, FX y 808 de serie.
 # Fuentes: grabaciones CC0 (Virtuosity Drums, Karoryfer Big Rusty Drums / Swirly Drums / Frankensnare, VCSL)
 # + síntesis propia en alta calidad (sobremuestreo). Salida: assets/snd/*.mp3 y js/snd.js (manifiesto).
+# Instrumentos multimuestra: tools/build_inst.py
 # Uso: LATIDO_SRC=/ruta/a/las/bibliotecas python3 tools/build_sounds.py
 import os, sys, json, shutil
 import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 from sndlib import *
+from build_inst import build_inst
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.environ.get('LATIDO_SRC', '/tmp/latido-src')
@@ -304,6 +306,7 @@ if __name__ == '__main__':
         MAN.update({k: v for k, v in old.items() if not any(k.startswith(o) for o in ONLY)})
     elif os.path.isdir(OUT): shutil.rmtree(OUT)
     build_kicks(); build_snares(); build_hats(); build_perc(); build_fx(); build_808()
+    build_inst(MAN, ONLY, SRC, OUT)
     # borra mp3 huérfanos
     used = {f for v in MAN.values() for f in v['f']}
     for d, _, fs in os.walk(OUT):
